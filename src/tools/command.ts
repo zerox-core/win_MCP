@@ -25,7 +25,7 @@ import {
 } from "../security/gitSoftApproval.js";
 import { authorizeToolCall } from "../security/toolAccess.js";
 import { classifyCommand } from "./commandPolicy.js";
-import { runProcess } from "./processRunner.js";
+import { runShellCommand } from "./processRunner.js";
 import { runTool } from "./registry.js";
 import { toolError, toolJson } from "./results.js";
 import { resolvePathsGuardAndAuthorize } from "./helpers.js";
@@ -124,11 +124,7 @@ export async function executeCommand(
       subject: { kind: "command", key: commandSubject(risk.normalized, workdir), display: risk.normalized },
     },
     async () => {
-      const executable = process.platform === "win32" ? (process.env.ComSpec || "cmd.exe") : "/bin/sh";
-      const shellArgs = process.platform === "win32"
-        ? ["/d", "/s", "/c", risk.normalized]
-        : ["-c", risk.normalized];
-      const result = await runProcess(executable, shellArgs, {
+      const result = await runShellCommand(risk.normalized, {
         cwd: workdir,
         timeoutMs,
         maxOutputBytes: COMMAND_MAX_OUTPUT_BYTES,

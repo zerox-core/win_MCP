@@ -216,7 +216,12 @@ test("authorize rejects wrong PIN", async () => {
     code_challenge_method: "S256",
     resource: TEST.AS_RESOURCE_URL,
   });
-  await fetch(`${base}/authorize?${q}`);
+  const page = await fetch(`${base}/authorize?${q}`);
+  const markup = await page.text();
+  assert.match(markup, /<form method="post" action="\/authorize">/);
+  assert.match(markup, /name="pin"[^>]+required/);
+  assert.match(markup, /<button type="submit" name="consent" value="approve">/);
+  assert.match(markup, /<button type="submit" name="consent" value="deny" formnovalidate>/);
   const res = await postForm(`${base}/authorize`, {
     response_type: "code",
     client_id: TEST.AS_GEMINI_CLIENT_ID,
@@ -229,8 +234,32 @@ test("authorize rejects wrong PIN", async () => {
     pin: "wrong-pin-0000",
     consent: "approve",
   });
+  assert.equal(res.status, 400);
+  assert.equal(res.headers.get("location"), null);
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  const errorPage = await res.text();
+  assert.match(errorPage, /role="alert">Owner PIN is missing or incorrect/);
+  assert.match(errorPage, /name="state" value="s3"/);
+  assert.doesNotMatch(errorPage, /wrong-pin-0000/);
+});
+
+test("deny redirects without a PIN and never issues an authorization code", async () => {
+  const res = await postForm(`${base}/authorize`, {
+    response_type: "code",
+    client_id: TEST.AS_GEMINI_CLIENT_ID,
+    redirect_uri: GEMINI_REDIRECT_URI,
+    scope: "mcp:ping",
+    state: "deny-state",
+    code_challenge: pkce().challenge,
+    code_challenge_method: "S256",
+    resource: TEST.AS_RESOURCE_URL,
+    consent: "deny",
+  });
   assert.equal(res.status, 302);
-  assert.equal(new URL(res.headers.get("location")).searchParams.get("error"), "access_denied");
+  const callback = new URL(res.headers.get("location"));
+  assert.equal(callback.searchParams.get("error"), "access_denied");
+  assert.equal(callback.searchParams.get("state"), "deny-state");
+  assert.equal(callback.searchParams.get("code"), null);
 });
 
 test("happy path: authorize -> code -> token -> introspect passes bridge-style checks", async () => {

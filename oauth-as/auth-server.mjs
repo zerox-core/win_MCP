@@ -428,14 +428,16 @@ export function createServer(settings) {
     res.end();
   }
 
-  function loginPage(p) {
+  function loginPage(p, message = "") {
     const hidden = (name, value) =>
       `<input type="hidden" name="${name}" value="${escapeHtml(value ?? "")}">`;
+    const feedback = message ? `<p role="alert">${escapeHtml(message)}</p>` : "";
     return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>WinMCP — Authorize</title></head>
 <body>
 <h1>Authorize WinMCP access</h1>
 <p>Gemini is requesting access to the WinMCP test resource with scope <code>${escapeHtml(SCOPE)}</code>. Only the owner may approve.</p>
+${feedback}
 <form method="post" action="/authorize">
 ${hidden("response_type", p.responseType)}
 ${hidden("client_id", p.clientId)}
@@ -447,7 +449,7 @@ ${hidden("code_challenge_method", p.codeChallengeMethod)}
 ${hidden("resource", p.resource)}
 <label>Owner PIN: <input type="password" name="pin" autocomplete="off" required></label><br>
 <button type="submit" name="consent" value="approve">Approve</button>
-<button type="submit" name="consent" value="deny">Deny</button>
+<button type="submit" name="consent" value="deny" formnovalidate>Deny</button>
 </form>
 </body></html>`;
   }
@@ -466,9 +468,6 @@ ${hidden("resource", p.resource)}
 
   async function handleAuthorizePost(req, res) {
     const ip = clientIp(req);
-    if (pinBlocked(ip)) {
-      return sendJson(res, 429, { error: "slow_down", error_description: "too many failed attempts, try again later" }, true);
-    }
     let body;
     try {
       body = await readBody(req);
@@ -493,15 +492,20 @@ ${hidden("resource", p.resource)}
       }
       return redirectWithError(res, p.redirectUri, err.error, err.desc, p.state);
     }
-    const pin = f.get("pin") ?? "";
     const consent = f.get("consent");
-    if (!safeEqual(pin, settings.ownerPin)) {
-      pinFailed(ip);
-      return redirectWithError(res, p.redirectUri, "access_denied", "owner PIN incorrect", p.state);
+    if (consent === "deny") {
+      return redirectWithError(res, p.redirectUri, "access_denied", "owner denied the request", p.state);
     }
     if (consent !== "approve") {
-      pinSucceeded(ip);
-      return redirectWithError(res, p.redirectUri, "access_denied", "owner denied the request", p.state);
+      return sendHtml(res, 400, loginPage(p, "Choose Approve or Deny."));
+    }
+    if (pinBlocked(ip)) {
+      return sendHtml(res, 429, loginPage(p, "Too many attempts. Try again later or choose Deny."));
+    }
+    const pin = f.get("pin") ?? "";
+    if (!safeEqual(pin, settings.ownerPin)) {
+      pinFailed(ip);
+      return sendHtml(res, 400, loginPage(p, "Owner PIN is missing or incorrect. Try again."));
     }
     pinSucceeded(ip);
     const code = randomToken(32);

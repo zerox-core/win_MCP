@@ -7,6 +7,19 @@ export interface ProcessOptions {
   maxOutputBytes: number;
   env?: NodeJS.ProcessEnv;
   signal?: AbortSignal;
+  windowsVerbatimArguments?: boolean;
+}
+
+export function runShellCommand(command: string, options: ProcessOptions): Promise<ProcessResult> {
+  if (process.platform === "win32") {
+    // cmd /s strips one outer quote pair. Keep the inner command as written
+    // rather than letting Node escape it using the native argv quoting rules.
+    return runProcess(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${command}"`], {
+      ...options,
+      windowsVerbatimArguments: true,
+    });
+  }
+  return runProcess("/bin/sh", ["-c", command], options);
 }
 
 export interface ProcessResult {
@@ -47,6 +60,7 @@ export function runProcess(
       cwd: options.cwd,
       env: options.env ?? process.env,
       shell: false,
+      windowsVerbatimArguments: options.windowsVerbatimArguments,
       windowsHide: true,
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],

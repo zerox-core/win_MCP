@@ -128,6 +128,28 @@ test("direct policy does not bypass directory confinement", async () => {
   });
 });
 
+test("identical PowerShell calls reuse approval without authorizing changed commands", { skip: process.platform !== "win32" }, async () => {
+  await withFixture(async ({ fixture, project }) => {
+    const name = "execute_command";
+    const args = {
+      workdir: project,
+      command: 'powershell.exe -NoProfile -NonInteractive -Command "1,2 | ForEach-Object { Write-Output $_ }"',
+    };
+    const first = await fixture.callModern(name, args);
+    assert.equal(first.resultType, "input_required");
+    const approved = await fixture.retryModern(name, args, first, {
+      approval: { action: "accept", content: { decision: "allow_session" } },
+    });
+    for (const result of [approved, await fixture.callModern(name, args)]) {
+      const body = readBody(result);
+      assert.equal(body?.exitCode, 0);
+      assert.deepEqual(body.stdout.trim().split(/\r?\n/), ["1", "2"]);
+    }
+    const changed = await fixture.callModern(name, { ...args, command: args.command.replace("1,2", "3,4") });
+    assert.equal(changed.resultType, "input_required");
+  }, { env: { OWNER_COMMAND_POLICY: "approval" } });
+});
+
 test("tools/list keeps execute_command and adds no new shell tool under direct policy", async () => {
   await withFixture(async ({ fixture }) => {
     const listed = await fixture.rpc("tools/list", {});

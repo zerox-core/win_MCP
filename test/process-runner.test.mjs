@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 process.env.AUTH_MODE = "none";
-const { runProcess } = await import("../dist/tools/processRunner.js");
+const { runProcess, runShellCommand } = await import("../dist/tools/processRunner.js");
 const cwd = await mkdtemp(path.join(os.tmpdir(), "feishu-process-"));
 test.after(async () => rm(cwd, { recursive: true, force: true }));
 
@@ -40,4 +40,18 @@ test("times out and kills a long-running process", async () => {
   assert.equal(result.timedOut, true);
   assert.equal(result.killed, true);
   assert.ok(result.durationMs < 5_000);
+});
+
+test("Windows shell preserves inline PowerShell, Node and nested cmd quoting", { skip: process.platform !== "win32" }, async () => {
+  const options = { cwd, timeoutMs: 10_000, maxOutputBytes: 4096 };
+  const cases = [
+    ['powershell.exe -NoProfile -NonInteractive -Command "1,2 | ForEach-Object { Write-Output $_ }"', "1\n2"],
+    [`"${process.execPath}" -e "process.stdout.write('quoted node argument')"`, "quoted node argument"],
+    ['cmd.exe /d /s /c "echo nested command"', "nested command"],
+  ];
+  for (const [command, expected] of cases) {
+    const result = await runShellCommand(command, options);
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(result.stdout.trim().replace(/\r\n/g, "\n"), expected);
+  }
 });
