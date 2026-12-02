@@ -35,3 +35,7 @@ key.properties
 
 # Local workspace catalog (operator-owned, never tracked)
 local-workspaces.json
+
+# OAuth test-instance state and machine-specific tunnel config
+/oauth-as/data/
+/mcp-test-oauth.yml
