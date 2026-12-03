@@ -31,15 +31,28 @@
 > 不需要桥接程序。三条路（含豆包）的完整教程见
 > **[docs/connection-guide.md](docs/connection-guide.md)**。
 
-### 1. 克隆并安装
+### 1. 克隆并安装（推荐一键引导）
 
 ```powershell
 git clone https://github.com/<your-account>/win_MCP.git
 cd win_MCP
-npm install
 ```
 
-### 2. 创建自己的本地配置
+然后**双击 `setup-winmcp.bat`**，或在 PowerShell 里运行：
+
+```powershell
+.\scripts\setup-winmcp.ps1 -AllowedDirs "F:\MyProjects" -OwnerUserId owner
+```
+
+它会自动完成：检查 Node 版本 → 由 `.env.example` 生成 `.env`（账号、目录、随机令牌，命令审批保持开启）→ 安装依赖并构建 → 在桌面创建**启动/停止 WinMCP**两个快捷方式 → 生成《WinMCP 使用引导.md》。脚本可重复运行：已填写的值不会被覆盖，客户端密钥不会重新生成。
+
+可选参数：`-PublicHost mcp.your-domain.com` 指定公网域名，`-LocalOnly` 生成仅本机启动的快捷方式，`-DesktopDir` 指定快捷方式位置，`-NoShortcuts` 跳过快捷方式，`-Force` 覆盖已存在的快捷方式与引导文档。
+
+> 服务端**不设置开机自启**，重启电脑后双击桌面「启动 WinMCP」即可。密钥、审批数据和 `.env` 都留在本机。
+
+### 2. 手动配置（等价步骤）
+
+如果不想运行脚本，按下述步骤手动操作。
 
 复制 `.env.example` 为 `.env`，然后只填写自己的项目目录和随机生成的 Token。不要把
 其他电脑的 `.env` 复制过来。
@@ -48,9 +61,8 @@ npm install
 # 只授权自己的项目根目录；可用逗号分隔多个目录
 ALLOWED_DIRS=F:\MyProjects
 
-# 个人部署的默认安全模式
-AUTH_MODE=pin
-AUTH_PIN=<your-own-strong-pin>
+# 身份模式：header 用配对密钥 + 请求头；pin 每次会话需先调用 auth
+AUTH_MODE=header
 AUTH_USER_HEADER=x-aily-user
 
 # 公网可达的自有主机名（Cloudflare 命名隧道前置的域名，见下文）
