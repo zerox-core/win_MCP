@@ -25,12 +25,12 @@ function androidStep(): RouteStep {
 }
 
 /** Fixed Node verification runs through the local workflow recipe. */
-function nodeWorkflowStep(): RouteStep {
+function nodeWorkflowStep(workspaceId: string): RouteStep {
   return {
-    purpose: "Run the fixed verification recipe on the selected workspace",
+    purpose: "Run a registered verification recipe, then track its task ID. Use list_local_workspaces to discover recipe IDs.",
     tool: "run_local_workflow",
     required: false,
-    input: {},
+    input: workspaceId ? { workspaceId } : {},
   };
 }
 
@@ -61,6 +61,18 @@ function prohibitedRoutes(hints: WorkspaceHints): ProhibitedRoute[] {
         "Source inspection must use search_content scoped to the selected workspace; shell quoting for text search is not routed.",
     });
   }
+  if (hints.capabilities.includes("git_read")) {
+    prohibited.push({
+      tool: "execute_command",
+      reason: "Git status and diff must use git_status or git_diff with the known repository path.",
+    });
+  }
+  if (hints.capabilities.includes("local_dev_server")) {
+    prohibited.push({
+      tool: "execute_command",
+      reason: "Catalog-declared development servers must use local_dev_server; do not launch them through shell wrappers.",
+    });
+  }
   return prohibited;
 }
 
@@ -86,8 +98,39 @@ export function planWorkspaceRoute(
   if (hints.capabilities.includes("android_development")) {
     recommended.push(androidStep());
   }
+  if (hints.capabilities.includes("git_read")) {
+    recommended.push(
+      { purpose: "Read Git status for the authorized workspace using its known repository path", tool: "git_status", required: false, input: {} },
+      { purpose: "Read Git differences for the authorized workspace using its known repository path", tool: "git_diff", required: false, input: {} },
+    );
+  }
+  if (hints.capabilities.includes("node_workflow") || hints.capabilities.includes("local_dev_server")) {
+    recommended.push({
+      purpose: "Discover registered recipe IDs and service IDs for the selected workspace",
+      tool: "list_local_workspaces",
+      required: false,
+      input: {},
+    });
+  }
   if (hints.capabilities.includes("node_workflow")) {
-    recommended.push(nodeWorkflowStep());
+    recommended.push(nodeWorkflowStep(workspaceId));
+  }
+  if (hints.capabilities.includes("local_dev_server")) {
+    recommended.push({
+      purpose: "Manage a catalog-declared development server using its service ID and allowed port range",
+      tool: "local_dev_server",
+      required: false,
+      input: workspaceId ? { workspaceId } : {},
+    });
+  }
+  if (hints.capabilities.some((capability) =>
+    capability === "development_tasks" || capability === "node_workflow" ||
+    capability === "android_development" || capability === "local_dev_server"
+  )) {
+    recommended.push(
+      { purpose: "Check a background task using its returned task ID", tool: "get_development_task", required: false, input: {} },
+      { purpose: "Read bounded logs using the background task ID", tool: "read_development_task_logs", required: false, input: {} },
+    );
   }
   return {
     workspaceId,

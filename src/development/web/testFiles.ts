@@ -51,8 +51,8 @@ export function validateTestFiles(
     if (raw.includes("..")) {
       throw new TestFileError("test file paths must not contain '..'");
     }
-    if (raw.includes("\0") || raw.includes("\\")) {
-      throw new TestFileError("test file paths must not contain backslashes or null bytes");
+    if (raw.startsWith("-") || !/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(raw)) {
+      throw new TestFileError("test file paths must contain only safe relative path tokens");
     }
     const ext = path.extname(raw).toLowerCase();
     if (!SAFE_TEST_EXTENSIONS.has(ext)) {

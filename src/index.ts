@@ -147,7 +147,14 @@ const TOOL_NAMES = MANAGED_LAUNCH
   : BASE_TOOL_NAMES;
 
 const SERVER_INSTRUCTIONS =
-  "Complete local development MCP for Feishu. When a tool returns " +
+  "Complete local development MCP for Feishu. Prefer dedicated tools over execute_command: " +
+  "use list_directory, read_file, and search_content for source inspection; git_status and " +
+  "git_diff for Git reads; node_development for a fixed npm or PNPM action; " +
+  "run_local_workflow for registered verification recipes; and local_dev_server for catalog-declared services. " +
+  "Use list_local_workspaces to discover workspace, recipe, and service IDs. For background tasks, " +
+  "use the returned task ID with get_development_task and read_development_task_logs. " +
+  "Do not rewrite a pending or denied operation as a shell command or launch another agent through a shell workaround. " +
+  "When a tool returns " +
   "DIRECTORY_APPROVAL_REQUIRED, show its directories and four decisions to the owner, " +
   "wait for an explicit choice, submit the signed challenge through auth.directoryApproval, " +
   "then immediately retry the original tool with identical arguments. Never suggest editing " +

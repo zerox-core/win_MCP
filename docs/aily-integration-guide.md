@@ -175,8 +175,9 @@ manage-winmcp-approvals.bat -ClearDirectories
 1. 调用 `workspace_context.bootstrap`；若返回候选列表，选择一个返回的 `workspaceId` 后再次调用。若返回单个未过期上下文则直接继续。
 2. 用 `read_file` 读取 `workspace.instructionFiles` 列出的每个声明指令文件。
 3. 用 `workspace_context.mark_instructions_read` 确认已读取这些文件（阶段推进到 `instructions_ready`）。
-4. 按返回的 `route.recommended` 前进：Android 构建/测试/安装走 `android_development` 后台任务工具，固定 Node 校验走 `run_local_workflow`；普通源码检索走 `read_file` / `search_content` 并在所选工作区范围内进行。
-5. 遇到错误时按 `error.nextAction` 行动。工作区上下文缺失返回 `WORKSPACE_SELECTION_REQUIRED`（含根路径无关的候选），目录未授权返回 `WORKSPACE_NOT_AUTHORIZED`，目录清单变化返回 `WORKSPACE_CONTEXT_STALE`。不要扫描磁盘、猜测项目规则或通过通用 shell 重试结构化工作。
+4. 按返回的 `route.recommended` 前进：查文件走 `list_directory` / `read_file` / `search_content`，只读 Git 走 `git_status` / `git_diff`（传已知且已授权的仓库路径）；单项 npm 或 PNPM 验证走 `node_development`，已登记的整套验证走 `run_local_workflow`，Android 构建、测试、安装走 `android_development`。用 `list_local_workspaces` 查已登记的配方和服务 ID，用 `local_dev_server` 管理声明过的服务。
+5. 后台任务返回 `taskId` 后，用 `get_development_task` 和 `read_development_task_logs` 观察同一任务，不再拼 `start`、嵌套 shell 或读日志命令。固定验证配方提交时需要一次单次确认，后续状态和日志查询没有第二次命令审批；现有身份、目录和工具权限保持不变。
+6. 遇到错误时按 `error.nextAction` 行动。工作区上下文缺失返回 `WORKSPACE_SELECTION_REQUIRED`（含根路径无关的候选），目录未授权返回 `WORKSPACE_NOT_AUTHORIZED`，目录清单变化返回 `WORKSPACE_CONTEXT_STALE`。不要扫描磁盘、猜测项目规则、换 shell 重试被拦操作或经公网 shell 启动接受任意任务书的外部 Agent。
 
 上下文为 owner 作用域、24 小时无活动后过期、不传达任何目录授权；本版本对已有调用方为可选新增，现有工具的调用方式保持不变。
 

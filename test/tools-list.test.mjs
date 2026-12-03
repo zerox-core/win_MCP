@@ -84,6 +84,18 @@ test("production MCP advertises exactly the expected tool inventory", async () =
       if (child.exitCode !== null) throw new Error(`server exited ${child.exitCode}`);
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
+    const initialized = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 0, method: "initialize", params: {
+        protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "routing-test", version: "1" },
+      } }),
+    });
+    assert.equal(initialized.status, 200);
+    const { instructions } = parseMcp(await initialized.text()).result;
+    for (const name of ["git_status", "node_development", "run_local_workflow", "local_dev_server", "read_development_task_logs"]) {
+      assert.ok(instructions.includes(name), `Missing client instruction for ${name}`);
+    }
     const response = await fetch(`${base}/mcp`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },

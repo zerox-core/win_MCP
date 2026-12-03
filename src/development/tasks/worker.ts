@@ -628,7 +628,9 @@ async function runWorkflowWorker(
         env: childEnv,
         shell: false,
         windowsHide: true,
-        detached: true,
+        // The worker is already detached. On Windows a second detachment can
+        // make cmd exit successfully without exposing the package script output.
+        detached: process.platform !== "win32",
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (error) {

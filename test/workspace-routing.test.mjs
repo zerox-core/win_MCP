@@ -52,6 +52,29 @@ test("Node verification routes to run_local_workflow, never raw pnpm", () => {
   assert.equal(plan.workspaceId, "");
 });
 
+test("routes declared Git, Node, and service operations to dedicated tools without inventing IDs", () => {
+  const plan = planWorkspaceRoute({
+    ...nodeHints,
+    capabilities: [...nodeHints.capabilities, "git_read", "local_dev_server"],
+  }, "editing", "web");
+  const steps = new Map(plan.recommended.map((step) => [step.tool, step.input]));
+  assert.deepEqual(steps.get("git_status"), {});
+  assert.deepEqual(steps.get("git_diff"), {});
+  assert.deepEqual(steps.get("list_local_workspaces"), {});
+  assert.deepEqual(steps.get("run_local_workflow"), { workspaceId: "web" });
+  assert.deepEqual(steps.get("local_dev_server"), { workspaceId: "web" });
+  assert.deepEqual(steps.get("get_development_task"), {});
+  assert.deepEqual(steps.get("read_development_task_logs"), {});
+  assert.equal(steps.has("execute_command"), false);
+  assert.ok(plan.prohibited.some(({ reason }) => reason.includes("git_status")));
+  assert.ok(plan.prohibited.some(({ reason }) => reason.includes("local_dev_server")));
+
+  const reading = planWorkspaceRoute({ ...nodeHints, capabilities: ["file_read"] }, "editing", "web");
+  for (const name of ["git_status", "git_diff", "run_local_workflow", "local_dev_server", "get_development_task"]) {
+    assert.ok(!reading.recommended.some((step) => step.tool === name));
+  }
+});
+
 test("selected phase prescribes declarative instruction reads", () => {
   const plan = planWorkspaceRoute(androidHints, "selected");
   assert.equal(plan.recommended[0].tool, "read_file");

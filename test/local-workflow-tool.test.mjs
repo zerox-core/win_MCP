@@ -29,7 +29,7 @@ test("validates selected test files as regular, contained relative paths", async
   const dir = await workspace();
   const absolute = validateTestFiles(["tests/auth.test.ts"], dir);
   assert.deepEqual(relativeTestPaths(absolute, dir), ["tests/auth.test.ts"]);
-  for (const candidate of ["../escape.test.ts", "tests\\auth.test.ts", "C:/escape.test.ts", "tests/missing.test.ts", "tests/auth.txt"]) {
+  for (const candidate of ["../escape.test.ts", "tests\\auth.test.ts", "C:/escape.test.ts", "tests/missing.test.ts", "tests/auth.txt", "-option.test.ts", "tests/a&b.test.ts", "tests/has space.test.ts"]) {
     assert.throws(() => validateTestFiles([candidate], dir), TestFileError);
   }
   assert.throws(() => validateTestFiles(["tests/auth.test.ts", "tests/auth.test.ts"], dir), /duplicate/i);

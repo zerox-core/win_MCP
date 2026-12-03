@@ -75,7 +75,7 @@ export async function nodeDevelopment(
     return toolError("INVALID_ARGUMENT", "workdir is required.");
   }
   if (!Object.hasOwn(NODE_ACTIONS, args.action)) {
-    return toolError("INVALID_ARGUMENT", "action must be an approved PNPM action.");
+    return toolError("INVALID_ARGUMENT", "action must be a supported npm or PNPM action.");
   }
   const guard = await resolvePathsGuardAndAuthorize(
     "node_development",
@@ -125,7 +125,7 @@ export async function nodeDevelopment(
       display: `${args.action}\nWorking directory: ${workdir}`,
     },
     argsDigest: digestArguments(args),
-    reasons: [`Run approved PNPM action ${args.action}.`],
+    reasons: [`Run fixed npm or PNPM action ${args.action}.`],
     authorizedDirectoryRootsDigest: guard.directoryProof?.rootsDigest,
   });
   if (approval !== true) return approval;
@@ -158,9 +158,9 @@ export function registerNodeDevelopmentTool(server: McpServer): void {
   server.registerTool(
     "node_development",
     {
-      description: "Run one approved PNPM development action in an authorized working directory. " +
-        "Supported actions are pnpm_version, test_run, build, and typecheck; " +
-        "arbitrary commands and arguments are not accepted.",
+      description: "Run a fixed npm or PNPM development action in an authorized working directory. " +
+        "Use the action enum for version, install, test, build, lint or typecheck where available. " +
+        "Existing directory and action approvals apply; arbitrary commands and arguments are not accepted.",
       inputSchema: {
         action: z.enum(["pnpm_version", "test_run", "build", "typecheck", "npm_ci", "npm_test", "npm_build", "npm_lint", "npm_typecheck"]),
         workdir: z.string().min(1),
