@@ -64,12 +64,10 @@ curl -X POST https://mcp.example.com/mcp \
 |------|------|
 | 参数名 | `Authorization` |
 | 参数位置 | **Header** |
-| 参数值 | `Bearer YOUR_MCP_AUTH_TOKEN` |
+| 参数值 | `Bearer <your-paired-clientKey>` |
 | 传值方式 | **固定值** |
 
-> 对于仅自己可用的个人 MCP，使用「固定值」让 Aily 能在注册阶段携带 Bearer Token
-> 并发现完整工具清单。参数值填写 `Bearer <your-own-MCP_AUTH_TOKEN>`；绝不要把真实
-> Token 放在展示名称、可选描述、截图或普通对话中。
+> 个人连接器可使用「固定值」完成工具发现。使用已配对客户端的密钥，不要把真实密钥放在展示名称、描述、截图或对话中。
 
 Bearer Token 只保护公网入口（Cloudflare 命名隧道或回滚期的 ngrok）；工具调用还受 `AUTH_MODE` 控制：
 
@@ -87,9 +85,10 @@ Token、PIN 或其他密钥）：
 ```env
 ALLOWED_DIRS=
 OWNER_USER_ID=owner
-OWNER_DEFAULT_DIRS=F:\
-DIRECTORY_APPROVAL_FALLBACK=owner
-GIT_COMMAND_POLICY=soft_owner
+OWNER_CLIENT_ID=<同一配对响应中的 client.id>
+OWNER_DEFAULT_DIRS=F:\MyProjects
+DIRECTORY_APPROVAL_FALLBACK=deny
+GIT_COMMAND_POLICY=approval
 ```
 
 如果飞书客户端返回 `DIRECTORY_APPROVAL_REQUIRED`，智能体应展示响应中的目录和
@@ -97,9 +96,9 @@ GIT_COMMAND_POLICY=soft_owner
 工具。auth 成功后必须立即重试原工具。不要建议修改 `ALLOWED_DIRS` 或重启服务。
 该兼容通道只对固定 owner 生效，默认配置仍为 `deny`，公开工具总数会随版本更新变化。
 
-同时在 Aily 为该 MCP 固定配置 `x-aily-user=owner` 请求头，并仅让所有者看见该
-MCP 工具。该固定身份是 `F:\` 默认目录只对 owner 生效的前提；其他用户不能共享
-或继承此范围。目录授权不会新增工具，`tools/list` 只会随着服务版本变化。
+在 Aily 中使用与 `OWNER_CLIENT_ID` 对应的专用配对密钥，并固定 `x-aily-user=owner`。
+只有已绑定客户端才能使用 owner 专属目录；单独发送这个请求头不够。涉及其他用户时，不共享
+这个连接器的密钥或身份。目录授权不会新增工具，`tools/list` 只随服务版本变化。
 
 当 `GIT_COMMAND_POLICY=soft_owner` 时，owner 在已授权目录内调用普通 Git 命令
 （例如 `git add`、`git commit`、`git merge`、普通 `git push` 与 `git status`）会直接

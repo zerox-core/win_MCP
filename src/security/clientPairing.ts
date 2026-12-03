@@ -346,23 +346,24 @@ export class ClientRegistry {
     return { client: this.summarize(client), clientKey };
   }
 
-  /** True when the candidate matches a non-revoked client; refreshes lastUsedAt. */
+  /** True when the candidate matches a non-revoked client. */
   matches(candidate: string | undefined | null): boolean {
-    if (!candidate) return false;
+    return this.matchClientId(candidate) !== undefined;
+  }
+
+  /** Resolve a verified key to its stable client ID, never its label or hash. */
+  matchClientId(candidate: string | undefined | null): string | undefined {
+    if (!candidate) return undefined;
     const candidateHash = hashKey(candidate);
     let hit: PairedClient | undefined;
-    let sameLength = false;
     for (const client of this.clients) {
       if (client.keyHash.length !== candidateHash.length) continue;
-      sameLength = true;
-      // Compare digests in constant time for every entry so timing does not
-      // reveal which client matched, or how many are registered.
+      // Scan all entries even after a match.
       if (constantTimeEquals(candidateHash, client.keyHash)) hit = client;
     }
-    if (!sameLength) return false;
-    if (!hit) return false;
+    if (!hit) return undefined;
     this.touch(hit);
-    return true;
+    return hit.id;
   }
 
   private touch(client: PairedClient): void {

@@ -9,8 +9,15 @@
  * memory pass it directly.
  */
 
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
+
+/** Mint a synthetic paired client before booting an isolated server. */
+export async function seedPairedClient(approvalDataDir, label) {
+  await mkdir(approvalDataDir, { recursive: true });
+  const { ClientRegistry } = await import("../../dist/security/clientPairing.js");
+  return new ClientRegistry(approvalDataDir).create(label);
+}
 
 const CODE_RE = /One-time code:\s+([0-9A-Z]{4}-[0-9A-Z]{4})/;
 

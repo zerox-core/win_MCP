@@ -304,7 +304,7 @@ Windows 签名会复制到同目录暂存文件，依次执行固定的 SignTool
 ## 失败处理
 
 - **BROKER_UNAVAILABLE**：管理员代理未安装或不兼容。运行 `install-winmcp-admin-broker.bat` 安装。
-- **OWNER_REQUIRED**：当前身份不是配置的 owner。检查 `OWNER_USER_ID` 和请求头 `x-aily-user`。
+- **OWNER_REQUIRED / Authentication required**：检查 `OWNER_USER_ID`、`x-aily-user` 和本机 `OWNER_CLIENT_ID` 是否对应当前使用的专用配对密钥。共享令牌不能充当 owner；PIN 模式还需先调用 `auth`。
 - **APPROVAL_EXPIRED**：审批状态已过期（默认 10 分钟）。重新发起操作。
 - **APPROVAL_ALREADY_USED**：单次审批已消费。重新发起操作。
 - **TASK_NOT_FOUND**：任务 ID 不存在或已过期清理。检查任务列表。

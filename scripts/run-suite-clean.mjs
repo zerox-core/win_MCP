@@ -5,7 +5,7 @@
 import { spawnSync } from 'node:child_process';
 
 const STRIP = [
-  'GIT_COMMAND_POLICY', 'OWNER_USER_ID', 'OWNER_COMMAND_POLICY', 'OWNER_DEFAULT_DIRS',
+  'GIT_COMMAND_POLICY', 'OWNER_USER_ID', 'OWNER_CLIENT_ID', 'OWNER_COMMAND_POLICY', 'OWNER_DEFAULT_DIRS',
   'DIRECTORY_APPROVAL_FALLBACK', 'APPROVAL_STATE_SECRET', 'DEV_ENV_OWNER_SID',
   'DEV_ENV_BROKER_KEY_PATH', 'WINMCP_MANAGED_LAUNCH',
   // Server-binding / auth vars the production host env leaks into test-spawned

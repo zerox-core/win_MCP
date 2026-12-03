@@ -10,6 +10,7 @@ logs/
 approval.key
 approvals.json
 directory-grants.json
+clients.json
 /tasks/
 /.development-data/
 *.task.json

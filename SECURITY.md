@@ -10,8 +10,13 @@ directory authorized for that identity.
   or persisted approval records.
 - Treat `MCP_AUTH_TOKEN` as a root credential. Use at least 32 random bytes and rotate it
   immediately after suspected exposure.
-- `x-aily-user` is an identity label, not a secret. Do not rely on it as the only access
-  control for a public tunnel.
+- `x-aily-user` is an identity label, not a secret. Owner authorization also requires
+  the paired client selected by the local `OWNER_CLIENT_ID` setting. Neither a shared
+  Bearer token nor a client-provided header grants owner access. Keep pairing keys
+  in each client's private credential store; use separate approval-data directories
+  for separately operated instances on the same machine.
+- Keep command approval enabled on public tunnels. A working directory is not an OS
+  sandbox. Treat project-controlled build scripts as executable code.
 - Keep owner fallback disabled unless the MCP tool is private and bound to the intended
   owner deployment.
 - Keep the approval data directory outside the repository.

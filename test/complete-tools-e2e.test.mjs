@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import test from "node:test";
+import { seedPairedClient } from "./support/clientKey.mjs";
 
 const projectDir = path.resolve(import.meta.dirname, "..");
 // Imported rather than duplicated: the authoritative inventory is BASE_TOOL_NAMES.
@@ -46,7 +47,7 @@ test("complete development tools work over HTTP including input_required retries
   const workspace = await mkdtemp(path.join(os.tmpdir(), "feishu-complete-e2e-"));
   const approvalRoot = await mkdtemp(path.join(os.tmpdir(), "feishu-complete-approval-"));
   const port = await freePort();
-  const token = randomBytes(24).toString("hex");
+  const { client, clientKey: token } = await seedPairedClient(approvalRoot, "complete-e2e-owner");
   const pin = randomBytes(12).toString("base64url");
   const approvalSecret = randomBytes(32).toString("hex");
   const user = `e2e-${randomBytes(8).toString("hex")}`;
@@ -77,11 +78,12 @@ test("complete development tools work over HTTP including input_required retries
       PORT: String(port),
       ALLOWED_DIRS: "",
       OWNER_USER_ID: user,
+      OWNER_CLIENT_ID: client.id,
       OWNER_DEFAULT_DIRS: workspace,
       APPROVAL_DATA_DIR: approvalRoot,
       APPROVAL_STATE_SECRET: approvalSecret,
       LOG_DIR: path.join(workspace, "logs"),
-      MCP_AUTH_TOKEN: token,
+      MCP_AUTH_TOKEN: "",
       AUTH_MODE: "pin",
       AUTH_PIN: pin,
       AUTH_USER_HEADER: "x-e2e-user",

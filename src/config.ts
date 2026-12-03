@@ -338,6 +338,10 @@ function envPathList(name: string): string[] {
  */
 export const ALLOWED_DIRS = envPathList("ALLOWED_DIRS");
 export const OWNER_USER_ID = process.env.OWNER_USER_ID?.trim() ?? "";
+export const OWNER_CLIENT_ID = process.env.OWNER_CLIENT_ID?.trim().toLowerCase() ?? "";
+if (OWNER_CLIENT_ID && (!OWNER_USER_ID || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(OWNER_CLIENT_ID))) {
+  throw new Error("OWNER_CLIENT_ID must be a paired client UUID and requires OWNER_USER_ID");
+}
 export type GitCommandPolicy = "approval" | "soft_owner";
 export const GIT_COMMAND_POLICY: GitCommandPolicy = envEnum(
   "GIT_COMMAND_POLICY",

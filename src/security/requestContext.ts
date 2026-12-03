@@ -23,7 +23,10 @@ import {
   AUTH_EMAIL_HEADER,
   AUTH_USER_HEADER,
   AUTH_USER_QUERY_PARAM,
+  OWNER_CLIENT_ID,
+  OWNER_USER_ID,
 } from "../config.js";
+import { verifiedPairedClientId } from "./auth.js";
 import type { CanonicalDirectoryRoot } from "./directoryRoots.js";
 
 export interface RequestContext {
@@ -51,9 +54,13 @@ export function extractRequestContext(req: Request): RequestContext {
   const queryUserId = AUTH_USER_QUERY_PARAM
     ? readIdentityValue(req.query[AUTH_USER_QUERY_PARAM])
     : null;
+  const claimedUserId = headerUserId ?? queryUserId;
+  // The owner name is reserved even before an operator configures a binding.
+  const ownerClaimDenied = Boolean(OWNER_USER_ID && claimedUserId === OWNER_USER_ID &&
+    (!OWNER_CLIENT_ID || verifiedPairedClientId(req) !== OWNER_CLIENT_ID));
   return {
     token: (req as Request & { authToken?: string }).authToken ?? "",
-    userId: headerUserId ?? queryUserId,
+    userId: ownerClaimDenied ? null : claimedUserId,
     email: readIdentityValue(req.get(AUTH_EMAIL_HEADER)),
   };
 }

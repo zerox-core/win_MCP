@@ -90,10 +90,13 @@ Invoke-RestMethod -Uri http://127.0.0.1:3000/pair -Method Post `
   -ContentType 'application/json' -Body '{"code":"K7M3-PX9Q","label":"laptop"}'
 ```
 
-返回的 `clientKey` 填进客户端（飞书里是 MCP 的 Bearer Token 字段）。
-**这个值永久有效，客户端以后不用再改。** 重启只会换配对码，不会换密钥。
+返回的 `clientKey` 填进客户端的私密 Bearer 凭据栏。该密钥跨重启有效，能单独吊销。
 
-**每个客户端单独一个密钥**，所以可以一个一个管理：
+**每个安装和 Fork 要使用自己的 owner 绑定。** 把同一配对响应的 `client.id` 填入本机 `.env` 的 `OWNER_CLIENT_ID`，并设置 `OWNER_USER_ID`（例如 `owner`），然后重启。客户端使用对应的 `clientKey` 和 `x-aily-user` 请求头；`pin` 模式下仍先调用 `auth`。只配对、只填写身份头或使用共享 `MCP_AUTH_TOKEN`，都不会取得 owner 权限。未绑定仍可启动和配对，owner 专用工具和 owner 目录默认不可用。
+
+已有安装可在本机的审批数据目录查看 `clients.json`，只取你确认是专用客户端的 `id`，不要复制摘要或共享密钥。如果不能确认旧密钥只存于该客户端，重新配对一把。不要提交本机配置或在不同安装间共享审批数据目录。绑定后，owner 可以使用全部现有授权目录，无须逐个重新登记；命令和敏感操作的审批策略不变。
+
+**每个客户端单独一个密钥。** 以下管理接口需要已绑定的 owner 密钥，PIN 模式还需先完成 `auth`：
 
 ```powershell
 # 查看已配对的客户端
@@ -215,18 +218,16 @@ Invoke-RestMethod http://127.0.0.1:3000/health
 
 ```text
 MCP endpoint: https://<你的公网主机名>/mcp
-Authorization: Bearer <your-own-MCP_AUTH_TOKEN>
+Authorization: Bearer <your-paired-clientKey>
 x-aily-user: <your-own-OWNER_USER_ID>
 ```
 
-`Authorization` 和 `x-aily-user` 必须添加在**请求头**中。对于这个仅自己可用的个人
-MCP，`Authorization` 应使用**固定值**，其参数值为 `Bearer <your-own-MCP_AUTH_TOKEN>`，
-这样 Aily 才能在注册阶段发现完整工具清单。不要把真实 Token 放在展示名称、描述、图片
-或普通对话中；`x-aily-user` 应固定为你的 owner 身份。
+`Authorization` 和 `x-aily-user` 必须添加在**请求头**中。个人使用时，可以把 `Authorization` 设为固定值，
+供 Aily 在注册阶段发现工具。用作 owner 时，这把密钥必须与本机 `OWNER_CLIENT_ID` 绑定的配对记录对应；
+不要把密钥填入展示名称、描述、图片或对话中。
 
-保存新 MCP 后，先重新打开 Aily 对话并调用 `ping` 或让它枚举工具；确认成功后，再关闭
-旧的同用途 MCP 条目。出现 401 时，先核对 Token 是否与本机 `.env` 一致，以及是否包含
-`Bearer ` 前缀。
+保存后，重新打开 Aily 对话，验证 `ping` 和工具发现，再关闭旧条目。若出现 `401`，检查配对密钥和 `Bearer ` 前缀；
+若能连接但不能使用 owner 工具，检查绑定和 `x-aily-user`，PIN 模式下还要先调用 `auth`。
 
 ## Android 与 Windows 本地开发环境
 

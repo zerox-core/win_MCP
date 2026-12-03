@@ -65,7 +65,7 @@ Invoke-RestMethod -Uri http://127.0.0.1:3000/pair -Method Post `
   -ContentType 'application/json' -Body '{"code":"K7M3-PX9Q","label":"my-laptop"}'
 ```
 
-返回的 `clientKey`（64 位）就是后面三条路都要填的凭据。**永久有效，重启不变。**
+返回的 `clientKey` 是客户端的私密凭据，重启不变，可单独吊销。需要 owner 专用功能时，把同一响应中的 `client.id` 填入本机配置的 `OWNER_CLIENT_ID`，设置 `OWNER_USER_ID` 后重启。只有对应的配对密钥与正确的 `x-aily-user` 一起使用才具有 owner 身份。每个安装和 Fork 都应单独配对，不共享密钥或审批数据。
 
 ---
 

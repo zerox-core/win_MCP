@@ -1,9 +1,8 @@
 /**
  * Bearer Token authentication — Express middleware.
  *
- * Implements a simple Bearer Token check against MCP_AUTH_TOKEN.
- * When AUTH_ENABLED is false (no token configured), the middleware
- * is a pass-through (useful for local development).
+ * Verifies a shared Bearer token or a per-client pairing key. Only a
+ * verified pairing key can identify a client for owner binding.
  */
 
 import type { Request, Response, NextFunction } from "express";
@@ -13,6 +12,7 @@ import {
   AUTH_ENABLED,
   AUTH_USER_HEADER,
   MCP_AUTH_TOKEN,
+  OWNER_CLIENT_ID,
   RATE_LIMIT_PER_MIN,
 } from "../config.js";
 import { checkRateLimit } from "./rateLimit.js";
@@ -23,15 +23,20 @@ import { logger } from "./logger.js";
  * pairing flow. Injected rather than imported so the middleware stays testable
  * and so `AUTH_MODE` continues to work without a pairing store.
  */
-let clientKeyMatches: ((candidate: string) => boolean) | undefined;
+let resolvePairedClientId: ((candidate: string) => string | undefined) | undefined;
 let hasPairedClients: (() => boolean) | undefined;
+const pairedClientIds = new WeakMap<Request, string>();
 
 export function setClientKeyVerifier(
-  verifier: (candidate: string) => boolean,
+  resolveId: (candidate: string) => string | undefined,
   pairedClientsExist?: () => boolean,
 ): void {
-  clientKeyMatches = verifier;
+  resolvePairedClientId = resolveId;
   hasPairedClients = pairedClientsExist;
+}
+
+export function verifiedPairedClientId(req: Request): string | undefined {
+  return pairedClientIds.get(req);
 }
 
 const CORS_HEADERS = [
@@ -76,18 +81,24 @@ function tokenMatches(candidate: string, expected: string): boolean {
  * (`MCP_AUTH_TOKEN`) and the per-client key issued through pairing. Both are
  * compared in constant time.
  *
- * A supplied-but-wrong token always fails. A missing token is accepted only
- * in explicit local-development mode: no shared token configured AND nothing
- * ever paired. Once any client pairs, the empty-token path closes — otherwise
- * pairing would protect a key while anyone could still connect with no
- * Authorization header at all, which defeats what pairing is for.
+ * A supplied-but-wrong token fails. The legacy local bootstrap allows an empty
+ * token only while there is no shared token, owner binding, or paired client.
  */
-export function isAuthorizedToken(token: string | null | undefined): boolean {
+function verifyCredential(token: string | null | undefined): { clientId?: string } | undefined {
   if (token) {
-    if (MCP_AUTH_TOKEN && tokenMatches(token, MCP_AUTH_TOKEN)) return true;
-    return clientKeyMatches ? clientKeyMatches(token) : false;
+    if (MCP_AUTH_TOKEN && tokenMatches(token, MCP_AUTH_TOKEN)) return {};
+    const clientId = resolvePairedClientId?.(token);
+    return clientId ? { clientId } : undefined;
   }
-  return !AUTH_ENABLED && !(hasPairedClients && hasPairedClients());
+  return !AUTH_ENABLED && !OWNER_CLIENT_ID && !hasPairedClients?.() ? {} : undefined;
+}
+
+export function isAuthorizedToken(token: string | null | undefined): boolean {
+  return verifyCredential(token) !== undefined;
+}
+
+export function isBoundOwnerToken(token: string | null | undefined): boolean {
+  return Boolean(OWNER_CLIENT_ID && verifyCredential(token)?.clientId === OWNER_CLIENT_ID);
 }
 
 export function corsPreflight(
@@ -121,10 +132,8 @@ export function authMiddleware(
 ): void {
   const token = extractToken(req.headers.authorization);
 
-  // --- Auth check ---
-  // isAuthorizedToken encodes the full policy, including the paired-client
-  // case where MCP_AUTH_TOKEN itself is empty.
-  if (!isAuthorizedToken(token)) {
+  const credential = verifyCredential(token);
+  if (!credential) {
     logger.warn("transport_authentication_failed", { ip: req.ip });
     res.status(401).json({
       jsonrpc: "2.0",
@@ -166,6 +175,7 @@ export function authMiddleware(
   // Stash the validated token on the request for the route handler to pick up
   // and propagate via AsyncLocalStorage (see security/requestContext.ts).
   (req as Request & { authToken?: string }).authToken = token || "";
+  if (credential.clientId) pairedClientIds.set(req, credential.clientId);
 
   next();
 }

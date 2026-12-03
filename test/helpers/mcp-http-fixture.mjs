@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import net from "node:net";
 import path from "node:path";
 import fs from "node:fs";
-import { pairCodeFromOutput, redeemPairCode } from "../support/clientKey.mjs";
+import { seedPairedClient } from "../support/clientKey.mjs";
 
 const projectDir = path.resolve(import.meta.dirname, "..", "..");
 
@@ -62,9 +62,12 @@ export async function startMcpFixture({
   planDir,
   brokerKeyPath,
   allowedRoots,
+  bindOwner = Boolean(ownerUserId),
 }) {
   const port = await freePort();
   const output = [];
+  const primary = await seedPairedClient(approvalDataDir, "test-fixture-owner");
+  const guest = await seedPairedClient(approvalDataDir, "test-fixture-guest");
   const child = spawn(process.execPath, ["dist/index.js"], {
     cwd: projectDir,
     env: {
@@ -77,6 +80,7 @@ export async function startMcpFixture({
       AUTH_USER_HEADER: "x-test-user",
       ALLOWED_DIRS: allowedDirs,
       OWNER_USER_ID: ownerUserId,
+      OWNER_CLIENT_ID: bindOwner ? primary.client.id : "",
       OWNER_DEFAULT_DIRS: ownerDefaultDirs,
       DIRECTORY_APPROVAL_FALLBACK: directoryApprovalFallback,
       APPROVAL_DATA_DIR: approvalDataDir,
@@ -110,31 +114,15 @@ export async function startMcpFixture({
     throw new Error(`server did not become ready: ${output.join("")}`);
   }
 
-  // Clients are per-pairing and only their digests are persisted, so pair once
-  // here to obtain a working credential for tests that need /health or the
-  // client-management endpoints.
-  let clientKey;
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const code = pairCodeFromOutput(output);
-    if (code) {
-      const paired = await redeemPairCode(baseUrl, code, "test-fixture");
-      clientKey = paired.clientKey;
-      break;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  if (!clientKey) {
-    await stopChild(child);
-    throw new Error(`pairing code never appeared: ${output.join("")}`);
-  }
+  const clientKey = primary.clientKey;
   const authHeaders = { authorization: `Bearer ${clientKey}` };
 
   let id = 0;
-  async function rpc(method, params, modern = false, identity = userId) {
+  async function rpc(method, params, modern = false, identity = userId, key = identity === ownerUserId ? clientKey : guest.clientKey) {
     const headers = {
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
-      ...authHeaders,
+      ...(key ? { authorization: `Bearer ${key}` } : {}),
     };
     if (identity !== null) headers["x-test-user"] = identity;
     let requestParams = params;
@@ -179,6 +167,8 @@ export async function startMcpFixture({
     baseUrl,
     output,
     clientKey,
+    guestKey: guest.clientKey,
+    clientId: primary.client.id,
     authHeaders,
     rpc,
     callModern,

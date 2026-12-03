@@ -6,7 +6,7 @@ The local development workbench provides an owner-approved, asynchronous PNPM ve
 
 ## Prerequisites
 
-- `OWNER_USER_ID` must be configured.
+- `OWNER_USER_ID` and the dedicated paired client's `OWNER_CLIENT_ID` must be configured. The client uses that pairing key and the matching user header.
 - A protected local workspace catalog file must exist at `LOCAL_WORKSPACE_CATALOG_PATH` (defaults to `APPROVAL_DATA_DIR/local-workspaces.json`).
 - The catalog must contain at least one workspace with a `verify_web` recipe.
 - PNPM must be installed and available on the system PATH.

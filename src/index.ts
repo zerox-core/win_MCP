@@ -29,6 +29,7 @@ import {
   DEV_TASK_QUEUE_TIMEOUT_MS,
   DIRECTORY_APPROVAL_FALLBACK,
   GIT_COMMAND_POLICY,
+  OWNER_CLIENT_ID,
   OWNER_COMMAND_POLICY,
   HOST,
   MCP_ENDPOINT,
@@ -386,7 +387,7 @@ const handler = createMcpHandler(createMcpServer);
 const clientRegistry = new ClientRegistry(APPROVAL_DATA_DIR);
 const pairingRegistry = new PairingCodeRegistry();
 setClientKeyVerifier(
-  (candidate) => clientRegistry.matches(candidate),
+  (candidate) => clientRegistry.matchClientId(candidate),
   () => clientRegistry.count() > 0,
 );
 
@@ -648,6 +649,9 @@ function announceStartup(): void {
     `Tools: ${TOOL_NAMES.length}`,
   ];
   if (AUTH_MODE === "pin") lines.push("PIN: configured via AUTH_PIN (value hidden)");
+  if (!OWNER_CLIENT_ID || !clientRegistry.list().some(({ id }) => id === OWNER_CLIENT_ID)) {
+    lines.push("Owner access is disabled. Pair a dedicated client and set OWNER_USER_ID and OWNER_CLIENT_ID locally.");
+  }
   process.stderr.write(`${lines.join("\n")}\n`);
 
   // Pairing banner. The code is short-lived and single use; each redemption
