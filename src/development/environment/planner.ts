@@ -11,7 +11,7 @@
  */
 
 import { createHmac, randomUUID } from "node:crypto";
-import { APPROVAL_STATE_SECRET } from "../../config.js";
+import { approvalSigningKey } from "../../security/approvalState.js";
 import type {
   CatalogInstallOperation,
   CatalogTarget,
@@ -112,10 +112,7 @@ export interface PlanCreateInput {
 }
 
 function deriveKey(): Buffer {
-  if (!APPROVAL_STATE_SECRET) {
-    throw new Error("APPROVAL_STATE_SECRET is required for environment plans");
-  }
-  return createHmac("sha256", APPROVAL_STATE_SECRET).update(PLAN_LABEL).digest();
+  return createHmac("sha256", approvalSigningKey()).update(PLAN_LABEL).digest();
 }
 
 function operationCanonical(op: PlanOperation) {

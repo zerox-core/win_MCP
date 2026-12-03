@@ -101,6 +101,18 @@ function loadOrCreateApprovalKey(): string {
   }
 }
 
+/**
+ * The shared signing key for approvals, task owner keys and environment plans.
+ *
+ * An operator-configured secret takes precedence; otherwise the persisted
+ * `approval.key` is reused so keys stay stable across restarts without the env
+ * var. Callers that only need a derived key must not read the env directly, or
+ * they fail on deployments that rely on the persisted file.
+ */
+export function approvalSigningKey(): string {
+  return loadOrCreateApprovalKey();
+}
+
 export const approvalStateCodec = createRequestStateCodec<SignedRequestStatePayload>({
   key: loadOrCreateApprovalKey(),
   ttlSeconds: Math.ceil(APPROVAL_TIMEOUT_MS / 1000),

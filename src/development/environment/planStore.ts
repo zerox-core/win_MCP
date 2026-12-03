@@ -13,7 +13,7 @@
 import { createHmac } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { APPROVAL_STATE_SECRET } from "../../config.js";
+import { approvalSigningKey } from "../../security/approvalState.js";
 import { renameWithRetry } from "../../security/atomicReplace.js";
 import type { EnvironmentPlan } from "./planner.js";
 import { canonicalPlanBody, verifyPlanHmac } from "./planner.js";
@@ -124,6 +124,6 @@ export class PlanStore {
 }
 
 function recomputeHmac(plan: EnvironmentPlan): string {
-  const key = createHmac("sha256", APPROVAL_STATE_SECRET).update("environment-plan-v1").digest();
+  const key = createHmac("sha256", approvalSigningKey()).update("environment-plan-v1").digest();
   return createHmac("sha256", key).update(canonicalPlanBody(plan), "utf8").digest("hex");
 }
