@@ -92,6 +92,7 @@ async function getCode({ verifier, challenge, scope = "mcp:ping", state = "s1" }
   });
   assert.equal(res.status, 302, "authorize POST should redirect");
   const loc = new URL(res.headers.get("location"));
+  assert.equal(loc.host, new URL(GEMINI_REDIRECT_URI).host);
   return { code: loc.searchParams.get("code"), state: loc.searchParams.get("state"), verifier: v };
 }
 
@@ -238,9 +239,9 @@ test("authorize rejects wrong PIN", async () => {
   assert.equal(res.headers.get("location"), null);
   assert.equal(res.headers.get("cache-control"), "no-store");
   const errorPage = await res.text();
-  assert.match(errorPage, /role="alert">Owner PIN is missing or incorrect/);
-  assert.match(errorPage, /name="state" value="s3"/);
-  assert.doesNotMatch(errorPage, /wrong-pin-0000/);
+  assert.ok(/role="alert">Owner PIN is missing or incorrect/.test(errorPage), "visible error is missing");
+  assert.ok(/name="state" value="s3"/.test(errorPage), "original state not preserved");
+  assert.ok(!errorPage.includes("wrong-pin-0000"), "wrong PIN leaked into the error page");
 });
 
 test("deny redirects without a PIN and never issues an authorization code", async () => {
@@ -258,8 +259,82 @@ test("deny redirects without a PIN and never issues an authorization code", asyn
   assert.equal(res.status, 302);
   const callback = new URL(res.headers.get("location"));
   assert.equal(callback.searchParams.get("error"), "access_denied");
-  assert.equal(callback.searchParams.get("state"), "deny-state");
-  assert.equal(callback.searchParams.get("code"), null);
+  assert.ok(callback.searchParams.get("state") === "deny-state", "denial did not preserve state");
+  assert.ok(!callback.searchParams.has("code"), "denial issued a code");
+});
+
+test("consent pages and 302 fallback preserve the callback; every result is logged without secrets", async () => {
+  const registered = new URL(GEMINI_REDIRECT_URI);
+  const browser = { Accept: "text/html,application/xhtml+xml,*/*;q=0.8" };
+  const state = crypto.randomBytes(18).toString("hex") + "&<\"";
+  const badPin = crypto.randomBytes(18).toString("hex");
+  const params = {
+    response_type: "code",
+    client_id: TEST.AS_GEMINI_CLIENT_ID,
+    redirect_uri: GEMINI_REDIRECT_URI,
+    scope: "mcp:ping",
+    state,
+    code_challenge: pkce().challenge,
+    code_challenge_method: "S256",
+    resource: TEST.AS_RESOURCE_URL,
+  };
+  const file = path.join(TEST.AS_DATA_DIR, "authorize.log");
+  const previousLength = fs.readFileSync(file).length;
+  async function checkPage(response, status, message) {
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+    const body = await response.text();
+    assert.ok(body.includes(message), "confirmation message is missing");
+    const link = body.match(/<a href="([^"]+)">继续返回 Gemini<\/a>/u);
+    assert.ok(Boolean(link), "manual continuation link is missing");
+    const callback = new URL(link[1].replaceAll("&amp;", "&"));
+    assert.equal(callback.host, registered.host);
+    assert.ok(callback.origin === registered.origin && callback.pathname === registered.pathname, "callback path mismatch");
+    assert.ok(callback.searchParams.get("state") === state, "callback state mismatch");
+    if (status === 302) {
+      assert.ok(response.headers.get("location") === callback.href, "Location differs from the link");
+    } else {
+      assert.ok(!response.headers.has("location"), "browser confirmation should not redirect");
+    }
+    return callback;
+  }
+  const approve = { ...params, pin: TEST.AS_OWNER_PIN, consent: "approve" };
+  const approved = await checkPage(await postForm(`${base}/authorize`, approve, browser), 200, "已授权");
+  const legacy = await checkPage(await postForm(`${base}/authorize`, approve), 302, "已授权");
+  assert.ok(approved.searchParams.get("code") && legacy.searchParams.get("code"), "approval did not issue a code");
+
+  const wrong = await postForm(`${base}/authorize`, { ...approve, pin: badPin }, browser);
+  assert.equal(wrong.status, 400);
+  assert.ok(!wrong.headers.has("location"), "wrong PIN should not redirect");
+  assert.ok((await wrong.text()).includes('role="alert">Owner PIN is missing or incorrect'), "wrong-PIN error is not visible");
+
+  const denied = await checkPage(await postForm(`${base}/authorize`, { ...params, consent: "deny" }, browser), 200, "已拒绝授权");
+  assert.ok(denied.searchParams.get("error") === "access_denied" && !denied.searchParams.has("code"), "incorrect denial result");
+  const invalid = await postForm(`${base}/authorize`, { ...approve, redirect_uri: "invalid" }, browser);
+  assert.equal(invalid.status, 400);
+  assert.ok(!invalid.headers.has("location"), "invalid callback should not redirect");
+  const invalidScope = await postForm(`${base}/authorize`, { ...approve, scope: "invalid" }, browser);
+  assert.equal(invalidScope.status, 302);
+
+  const log = fs.readFileSync(file).subarray(previousLength).toString("utf8");
+  const expected = [
+    ["code_issued", registered.host], ["code_issued", registered.host],
+    ["invalid_pin", null], ["denied", registered.host], ["other_error", null], ["other_error", registered.host],
+  ];
+  const lines = log.trimEnd().split("\n");
+  assert.equal(lines.length, expected.length);
+  for (const [index, line] of lines.entries()) {
+    let entry;
+    try { entry = JSON.parse(line); } catch { assert.fail("audit line is not valid JSON"); }
+    const [result, host] = expected[index];
+    assert.ok(Object.keys(entry).sort().join(",") === "redirect_host,result,timestamp", "unexpected audit fields");
+    assert.ok(entry.result === result && entry.redirect_host === host, "invalid audit result or host");
+    assert.ok(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(entry.timestamp), "invalid audit timestamp");
+  }
+  const sensitive = [state, encodeURIComponent(state), badPin, TEST.AS_OWNER_PIN, TEST.AS_JWT_SECRET,
+    TEST.AS_INTROSPECTION_CLIENT_SECRET, approved.searchParams.get("code"), legacy.searchParams.get("code"), GEMINI_REDIRECT_URI];
+  assert.ok(sensitive.every((value) => value && !log.includes(value)), "sensitive value leaked into audit log");
 });
 
 test("happy path: authorize -> code -> token -> introspect passes bridge-style checks", async () => {

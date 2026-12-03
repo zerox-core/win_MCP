@@ -199,6 +199,7 @@ export function createServer(settings) {
   const codesFile = path.join(dataDir, "codes.json");
   const tokensFile = path.join(dataDir, "tokens.json");
   const clientsFile = path.join(dataDir, "clients.json");
+  const authorizeLog = path.join(dataDir, "authorize.log");
 
   // clients.json is seeded from env at startup (manual registration only).
   const clients = {
@@ -314,13 +315,14 @@ export function createServer(settings) {
     res.end(body);
   }
 
-  function sendHtml(res, status, html) {
+  function sendHtml(res, status, html, headers = {}) {
     const callbackOrigin = new URL(settings.geminiRedirectUri).origin;
     res.writeHead(status, {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
       "Content-Security-Policy": `default-src 'none'; form-action 'self' ${callbackOrigin}; frame-ancestors 'none'; base-uri 'none'`,
       "Referrer-Policy": "no-referrer",
+      ...headers,
     });
     res.end(html);
   }
@@ -467,44 +469,73 @@ ${hidden("resource", p.resource)}
   }
 
   async function handleAuthorizePost(req, res) {
+    const timestamp = new Date().toISOString();
+    let recorded = false;
+    function record(result, redirectHost = null) {
+      recorded = true;
+      fs.appendFileSync(authorizeLog, `${JSON.stringify({ timestamp, result, redirect_host: redirectHost })}\n`, "utf8");
+    }
+    try {
+      return await processAuthorizePost(req, res, record);
+    } finally {
+      if (!recorded) record("other_error");
+    }
+  }
+
+  function sendConsentResult(req, res, callback, approved) {
+    const headers = { Vary: "Accept" };
+    const destination = callback.toString();
+    const message = approved ? "已授权。请选择下方链接继续。" : "已拒绝授权。你可以返回 Gemini。";
+    const html = `<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>WinMCP — 授权结果</title></head>
+<body><h1>${message}</h1><p><strong><a href="${escapeHtml(destination)}">继续返回 Gemini</a></strong></p></body></html>`;
+    if (/\btext\/html\b/i.test(req.headers.accept ?? "")) {
+      return sendHtml(res, 200, html, headers);
+    }
+    return sendHtml(res, 302, html, { ...headers, Location: destination });
+  }
+
+  async function processAuthorizePost(req, res, record) {
     const ip = clientIp(req);
     let body;
     try {
       body = await readBody(req);
     } catch {
+      record("other_error");
       return oauthError(res, 400, "invalid_request", "request body too large");
     }
     const f = new URLSearchParams(body);
-    const p = {
-      responseType: f.get("response_type"),
-      clientId: f.get("client_id"),
-      redirectUri: f.get("redirect_uri"),
-      scope: f.get("scope"),
-      state: f.get("state"),
-      codeChallenge: f.get("code_challenge"),
-      codeChallengeMethod: f.get("code_challenge_method"),
-      resource: f.get("resource"),
-    };
+    const p = authorizeParams(f);
     const err = validateAuthorizeParams(p);
     if (err) {
       if (err.fatal || !p.redirectUri) {
+        record("other_error");
         return oauthError(res, 400, err.error, err.desc);
       }
+      record("other_error", new URL(p.redirectUri).host);
       return redirectWithError(res, p.redirectUri, err.error, err.desc, p.state);
     }
     const consent = f.get("consent");
     if (consent === "deny") {
-      return redirectWithError(res, p.redirectUri, "access_denied", "owner denied the request", p.state);
+      const callback = new URL(p.redirectUri);
+      callback.searchParams.set("error", "access_denied");
+      callback.searchParams.set("error_description", "owner denied the request");
+      if (p.state) callback.searchParams.set("state", p.state);
+      record("denied", callback.host);
+      return sendConsentResult(req, res, callback, false);
     }
     if (consent !== "approve") {
+      record("other_error");
       return sendHtml(res, 400, loginPage(p, "Choose Approve or Deny."));
     }
     if (pinBlocked(ip)) {
+      record("other_error");
       return sendHtml(res, 429, loginPage(p, "Too many attempts. Try again later or choose Deny."));
     }
     const pin = f.get("pin") ?? "";
     if (!safeEqual(pin, settings.ownerPin)) {
       pinFailed(ip);
+      record("invalid_pin");
       return sendHtml(res, 400, loginPage(p, "Owner PIN is missing or incorrect. Try again."));
     }
     pinSucceeded(ip);
@@ -520,11 +551,11 @@ ${hidden("resource", p.resource)}
       used: false,
     };
     saveCodes();
-    const u = new URL(p.redirectUri);
-    u.searchParams.set("code", code);
-    if (p.state) u.searchParams.set("state", p.state);
-    res.writeHead(302, { Location: u.toString() });
-    res.end();
+    const callback = new URL(p.redirectUri);
+    callback.searchParams.set("code", code);
+    if (p.state) callback.searchParams.set("state", p.state);
+    record("code_issued", callback.host);
+    return sendConsentResult(req, res, callback, true);
   }
 
   async function handleToken(req, res) {
