@@ -1,5 +1,13 @@
 # Test Version Known Issues
 
+## WINMCP-MCP-20261203-001 · 通用云端客户端无法完成目录授权
+
+- **状态：** 已记录，待独立复现。来源为 2026-12-03 用户提供的云端 Agent 截图。
+- **现象：** 通用客户端调用 `list_directory` 访问尚未授权的目录时，据反馈无法收到可提交的授权表单，服务端返回 `CLIENT_ELICITATION_UNSUPPORTED`。云端 Agent 能显示选项，不代表用户的选择已提交给 WinMCP。
+- **截图中的排查结果：** 云端 Agent 报告，其通用客户端未声明表单能力，也未发送参考桥接客户端所用的协议请求头。它参照 `src/bridge/mcpClient.ts` 调整了自己的客户端后，报告服务端返回了 `input_required`，截图显示「仅一次、当前会话、永久、拒绝」四项。
+- **尚未确认：** 任一选项是否实际提交成功，客户端是否携带原始 `requestState` 重调，以及重调后目录访问是否按所选范围生效。截图没有展示点选后的结果，不能据此标为已修复。
+- **后续验证：** 分别用原客户端与调整后的客户端复测，核对 `tools/call` 的表单能力声明、协议请求头和授权状态回传；至少覆盖「仅一次」和「拒绝」。优先改善错误提示和接入说明，不把关闭目录审批当作兼容方案。
+
 ## FMCP-ANDROID-20260908-001 · Android app launch uses stale profile configuration
 
 - Status: verified-at-source (build + unit tests executed on Windows 2026-09-08; device-level experiment still pending)
