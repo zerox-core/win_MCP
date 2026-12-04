@@ -152,6 +152,9 @@ const SERVER_INSTRUCTIONS =
   "use list_directory, read_file, and search_content for source inspection; git_status and " +
   "git_diff for Git reads; node_development for a fixed npm or PNPM action; " +
   "run_local_workflow for registered verification recipes; and local_dev_server for catalog-declared services. " +
+  "Within the selected project, continue authorized reads without asking again in chat. " +
+  "Prefer one registered recipe covering the requested checks under one approval. " +
+  "Never include unrelated steps. Poll the existing task instead of submitting it again. " +
   "Use list_local_workspaces to discover workspace, recipe, and service IDs. For background tasks, " +
   "use the returned task ID with get_development_task and read_development_task_logs. " +
   "Do not rewrite a pending or denied operation as a shell command or launch another agent through a shell workaround. " +

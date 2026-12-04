@@ -103,6 +103,19 @@ test("production MCP advertises exactly the expected tool inventory", async () =
     });
     const payload = parseMcp(await response.text());
     assert.equal(response.status, 200);
+    // readOnlyHint is a safety claim, not a convenience: a client may skip its
+    // approval step for a tool advertising it. Asserting the exact set keeps a
+    // mutating tool from being marked read-only by accident, and the second
+    // assertion is the half that actually guards the dangerous direction — a
+    // future edit that adds a writer here fails even if the list above is edited
+    // to match.
+    const reads = payload.result.tools.filter(t => t.annotations?.readOnlyHint).map(t => t.name);
+    assert.deepEqual(reads.sort(), ["read_file","list_directory","search_files","get_file_info","list_allowed_directories","git_status","git_diff","search_content","compare_files","list_local_workspaces"].sort());
+    const mutating = payload.result.tools.filter(t => !t.annotations?.readOnlyHint).map(t => t.name);
+    for (const name of ["write_file", "edit_file", "create_directory", "move_file", "apply_patch", "execute_command", "run_local_workflow", "local_dev_server", "manage_clients"]) {
+      assert.ok(mutating.includes(name), `${name} must never advertise readOnlyHint`);
+    }
+    assert.match(instructions, /one registered recipe/);
     const advertised = payload.result.tools.map((tool) => tool.name);
     // Compare as a set: the order follows registration order and is not part of
     // the contract, so asserting it would fail on harmless reorderings.

@@ -189,6 +189,7 @@ export function registerLocalWorkflowTools(
   server.registerTool(
     "list_local_workspaces",
     {
+      annotations: { readOnlyHint: true },
       description:
         "List the owner-configured local development workspaces and their " +
         "verification recipes. Returns workspace IDs, labels, and recipe step " +
