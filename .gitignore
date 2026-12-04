@@ -56,3 +56,9 @@ local-workspaces.json
 /oauth-as/as-restart.log
 /oauth-as/get-client-id.mjs
 /oauth-as/list-keys.mjs
+
+# One-off operator helpers that print or move a live credential; keep them local
+/oauth-prod/get-pin.mjs
+/oauth-prod/fill-upstream-key.mjs
+/oauth-prod/pair-bridge.mjs
+/oauth-prod/edit-tunnel-config.mjs
