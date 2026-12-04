@@ -1,4 +1,4 @@
-﻿node_modules/
+node_modules/
 tools/ngrok/
 dist/
 .env
@@ -65,3 +65,6 @@ local-workspaces.json
 
 # Browser control lives in its own repository (F:\browser-bridge); never track here
 /browser-bridge/
+
+# DSH browser plugin: a local bundle, not part of this server
+/dsh-browser-bundle/
