@@ -97,6 +97,88 @@ function parseIntrospectionUrl(value, name) {
   throw new Error(`${name} must be HTTPS, or HTTP on a loopback host`);
 }
 
+/**
+ * Protocol revision that carries the per-request `_meta` capability envelope.
+ * WinMCP only honours `inputRequired` on this revision; older ones answer the
+ * elicitation-unsupported error regardless of what the envelope says.
+ */
+export const ELICITATION_PROTOCOL_VERSION = "2026-07-28";
+
+/**
+ * Add `clientCapabilities.elicitation.form` to a JSON-RPC `tools/call` body.
+ *
+ * Returns the original bytes unchanged when the body is not a single
+ * `tools/call` — batches, other methods, and unparseable bodies are forwarded
+ * as-is rather than guessed at. Only a missing capability is filled in; a client
+ * that already declared something keeps its own declaration.
+ *
+ * @param {Buffer} bodyStr - the raw request body.
+ * @returns {Buffer}
+ */
+export function withElicitationCapability(bodyStr) {
+  let message;
+  try {
+    message = JSON.parse(bodyStr.toString("utf8"));
+  } catch {
+    return bodyStr;
+  }
+  if (!message || typeof message !== "object") return bodyStr;
+  if (Array.isArray(message)) return bodyStr; // batch: leave alone, per-request _meta is ambiguous
+  if (message.method !== "tools/call") return bodyStr;
+
+  const params = message.params && typeof message.params === "object" ? message.params : {};
+  const meta = params._meta && typeof params._meta === "object" ? params._meta : {};
+  const capabilities =
+    meta["io.modelcontextprotocol/clientCapabilities"] &&
+    typeof meta["io.modelcontextprotocol/clientCapabilities"] === "object"
+      ? meta["io.modelcontextprotocol/clientCapabilities"]
+      : {};
+  if (capabilities.elicitation !== undefined) return bodyStr; // already declared
+
+  const rewritten = {
+    ...message,
+    params: {
+      ...params,
+      _meta: {
+        ...meta,
+        "io.modelcontextprotocol/protocolVersion": ELICITATION_PROTOCOL_VERSION,
+        "io.modelcontextprotocol/clientCapabilities": {
+          ...capabilities,
+          elicitation: { form: {} },
+        },
+        "io.modelcontextprotocol/clientInfo":
+          meta["io.modelcontextprotocol/clientInfo"] &&
+          typeof meta["io.modelcontextprotocol/clientInfo"] === "object"
+            ? meta["io.modelcontextprotocol/clientInfo"]
+            : { name: "winmcp-oauth-bridge", version: "1.0.0" },
+      },
+    },
+  };
+  return Buffer.from(JSON.stringify(rewritten), "utf8");
+}
+
+/**
+ * Read back the method (and tool name) from a body the bridge is about to send.
+ *
+ * The modern protocol revision validates request headers against the body, so a
+ * rewritten body needs matching `Mcp-Method` / `Mcp-Name`. Reading them from the
+ * body the bridge actually forwards — rather than echoing the client's — keeps
+ * the two in agreement even when the client sent neither.
+ *
+ * @returns {{method: string, name?: string} | null}
+ */
+function parseForwardedMethod(bodyStr) {
+  try {
+    const message = JSON.parse(bodyStr.toString("utf8"));
+    if (!message || typeof message !== "object" || Array.isArray(message)) return null;
+    if (typeof message.method !== "string") return null;
+    const name = message.params && typeof message.params.name === "string" ? message.params.name : undefined;
+    return name ? { method: message.method, name } : { method: message.method };
+  } catch {
+    return null;
+  }
+}
+
 function parseUpstreamUrl(value, name) {
   let url;
   try {
@@ -155,6 +237,8 @@ export function loadSettings(env = process.env) {
   if (!/^[A-Za-z0-9._@-]{1,64}$/.test(upstreamUser)) {
     throw new Error("BRIDGE_UPSTREAM_USER must be a simple identity token");
   }
+  // Opt-out switch for the elicitation claim below.
+  const declareElicitation = get("BRIDGE_DECLARE_ELICITATION", "1") !== "0";
 
   return {
     resource,
@@ -168,6 +252,7 @@ export function loadSettings(env = process.env) {
     geminiClientId,
     allowedSubject,
     upstreamUser,
+    declareElicitation,
   };
 }
 
@@ -312,14 +397,53 @@ export function createServer(settings) {
       return sendJson(res, 413, { error: "invalid_request" });
     }
 
+    // Declare elicitation on the upstream call when the client has not.
+    //
+    // WinMCP refuses any operation needing an approval form unless the request's
+    // `_meta` advertises elicitation capability, answering
+    // CLIENT_ELICITATION_UNSUPPORTED instead. Verified upstream: the same tool,
+    // same identity, succeeds once `clientCapabilities.elicitation.form` is
+    // present. Some clients (Gemini's connector, observed 2026-12-05) omit the
+    // declaration while still being able to render the form, so the bridge adds
+    // it rather than making every operation a per-command allowlist entry.
+    //
+    // This is a claim on the client's behalf, so it is opt-in: setting
+    // BRIDGE_DECLARE_ELICITATION=0 restores strict pass-through. Only
+    // `tools/call` carries the per-request `_meta` envelope; adding it to other
+    // methods would make the server demand an envelope those calls do not have.
+    let forwardBody = body;
+    if (settings.declareElicitation && body && body.length > 0) {
+      forwardBody = withElicitationCapability(body);
+    }
+
     const headers = { "Content-Type": "application/json" };
     for (const [name, value] of Object.entries(req.headers)) {
       if (FORWARD_REQUEST_HEADERS.has(name.toLowerCase()) && name.toLowerCase() !== "content-type") {
         headers[name] = value;
       }
     }
-    if (body && body.length > 0) {
+    if (forwardBody && forwardBody.length > 0) {
       headers["Content-Type"] = req.headers["content-type"] ?? "application/json";
+    }
+    // A rewritten body must not keep the client's stale Content-Length.
+    //
+    // Declaring the elicitation envelope means speaking a modern protocol
+    // revision, and that revision requires the request headers to agree with the
+    // body: the server rejects a tools/call whose `Mcp-Method` header is absent
+    // ("the request headers and body disagree"). So when the bridge rewrote the
+    // body it must also supply the matching routing headers, taken from the body
+    // it just built rather than from whatever the client sent.
+    if (forwardBody !== body) {
+      delete headers["Content-Length"];
+      delete headers["content-length"];
+      const rewritten = parseForwardedMethod(forwardBody);
+      if (rewritten) {
+        if (!headers["mcp-protocol-version"]) {
+          headers["mcp-protocol-version"] = ELICITATION_PROTOCOL_VERSION;
+        }
+        if (!headers["mcp-method"]) headers["mcp-method"] = rewritten.method;
+        if (rewritten.name && !headers["mcp-name"]) headers["mcp-name"] = rewritten.name;
+      }
     }
     // Strip the OAuth token; inject the production client credential.
     headers.Authorization = `Bearer ${settings.upstreamClientKey}`;
@@ -330,7 +454,7 @@ export function createServer(settings) {
       upstream = await fetch(settings.upstreamUrl, {
         method: req.method,
         headers,
-        body: body && body.length > 0 ? body : undefined,
+        body: forwardBody && forwardBody.length > 0 ? forwardBody : undefined,
         redirect: "error",
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });

@@ -266,7 +266,49 @@ test("proxied tools/list and tools/call return the upstream response as-is", asy
   assert.equal(call.result.content[0].text, "stubbed:read_file");
   const forwarded = JSON.parse(lastUpstreamRequest.body);
   assert.equal(forwarded.method, "tools/call");
-  assert.deepEqual(forwarded.params, { name: "read_file", arguments: { path: "x" } });
+  // The bridge declares elicitation on a tools/call whose client did not, so the
+  // upstream will offer an approval form instead of refusing outright. The
+  // client's own params must survive: only the capability envelope is added.
+  assert.equal(forwarded.params.name, "read_file");
+  assert.deepEqual(forwarded.params.arguments, { path: "x" });
+  const meta = forwarded.params._meta;
+  assert.equal(meta["io.modelcontextprotocol/protocolVersion"], "2026-07-28");
+  assert.deepEqual(meta["io.modelcontextprotocol/clientCapabilities"].elicitation, { form: {} });
+});
+
+test("a client that already declares elicitation keeps its own capability object", async () => {
+  const res = await postMcp(
+    {
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: {
+        name: "read_file",
+        arguments: { path: "y" },
+        _meta: {
+          "io.modelcontextprotocol/clientCapabilities": { elicitation: { url: {} } },
+        },
+      },
+    },
+    "good-token",
+  );
+  assert.equal(res.status, 200);
+  const forwarded = JSON.parse(lastUpstreamRequest.body);
+  // A declared capability means the client knows what it can render; the bridge
+  // must not overwrite it with a different mode.
+  assert.deepEqual(
+    forwarded.params._meta["io.modelcontextprotocol/clientCapabilities"].elicitation,
+    { url: {} },
+  );
+});
+
+test("methods other than tools/call are forwarded without an envelope", async () => {
+  // Only tools/call carries a per-request `_meta`; adding one to initialize or
+  // tools/list makes the server demand an envelope those calls do not have.
+  const res = await postMcp({ jsonrpc: "2.0", id: 5, method: "tools/list", params: {} }, "good-token");
+  assert.equal(res.status, 200);
+  const forwarded = JSON.parse(lastUpstreamRequest.body);
+  assert.deepEqual(forwarded.params, {});
 });
 
 test("GET /mcp with a valid token proxies the stream request", async () => {
