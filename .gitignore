@@ -1,4 +1,4 @@
-node_modules/
+﻿node_modules/
 tools/ngrok/
 dist/
 .env
@@ -40,3 +40,19 @@ local-workspaces.json
 # OAuth test-instance state and machine-specific tunnel config
 /oauth-as/data/
 /mcp-test-oauth.yml
+
+# OAuth production runtime state and local backups (hold live tokens/secrets)
+/oauth-prod/data/
+/oauth-prod/logs/
+/oauth-prod/*.log
+/oauth-prod/*.bak
+
+# Operator trash: soft-deleted files can hold anything the operator deleted
+/.trash/
+
+# Scratch artifacts from a one-off debugging session, never part of the product
+/oauth-as/codex-*.md
+/oauth-as/codex-*.log
+/oauth-as/as-restart.log
+/oauth-as/get-client-id.mjs
+/oauth-as/list-keys.mjs

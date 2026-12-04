@@ -198,6 +198,19 @@ async function queueProbe() {
 
 async function main() {
   say('=== supervisor start (pid ' + process.pid + ') ===');
+  // Refuse to run alongside winmcp-daemon.mjs. That daemon also owns :3000, and
+  // the takeover below kills whatever listens there — so two supervisors would
+  // spend their time killing each other's child instead of serving traffic.
+  // Refusing is the safe failure: it leaves the running daemon untouched.
+  try {
+    const ps = "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Select-Object -ExpandProperty CommandLine";
+    const encoded = Buffer.from(ps, 'utf16le').toString('base64');
+    const running = execSync(`powershell -NoProfile -EncodedCommand ${encoded}`, { encoding: 'utf8', timeout: 15000 });
+    if (running.includes('winmcp-daemon')) {
+      say('winmcp-daemon.mjs is running and owns :3000; refusing to start a second supervisor');
+      process.exit(0);
+    }
+  } catch { /* fall through: a failed probe must not block the operator */ }
   // 接管：杀掉 :3000 上的孤儿进程
   const orphans = pidsOnPort(PORT);
   for (const pid of orphans) {
