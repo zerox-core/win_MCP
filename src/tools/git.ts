@@ -99,10 +99,12 @@ export async function gitDiff(args: GitDiffArgs, ctx: ServerContext) {
 
 export function registerGitTools(server: McpServer): void {
   server.registerTool("git_status", {
+    annotations: { readOnlyHint: true },
     description: "Read Git branch and working-tree status without invoking a shell.",
     inputSchema: { path: z.string().optional() },
   }, async (args, ctx) => authorizeToolCall("git_status", args) ?? gitStatus(args, ctx));
   server.registerTool("git_diff", {
+    annotations: { readOnlyHint: true },
     description: "Read staged or unstaged Git differences without external diff helpers.",
     inputSchema: {
       path: z.string().optional(),

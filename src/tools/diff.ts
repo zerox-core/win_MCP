@@ -67,6 +67,7 @@ export async function compareFiles(args: CompareArgs, ctx: ServerContext) {
 
 export function registerDiffTool(server: McpServer): void {
   server.registerTool("compare_files", {
+    annotations: { readOnlyHint: true },
     description: "Compare two allowed text files and return a unified diff.",
     inputSchema: { path_a: z.string(), path_b: z.string() },
   }, async (args, ctx) => authorizeToolCall("compare_files", args) ?? compareFiles(args, ctx));

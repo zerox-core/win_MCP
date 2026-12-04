@@ -102,6 +102,7 @@ export function registerContentSearchTool(server: McpServer): void {
   server.registerTool(
     "search_content",
     {
+      annotations: { readOnlyHint: true },
       description: "Search file contents with a regular expression inside allowed directories.",
       inputSchema: {
         pattern: z.string().min(1),

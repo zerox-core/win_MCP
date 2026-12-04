@@ -99,6 +99,7 @@ function registerReadFile(server: McpServer): void {
   server.registerTool(
     "read_file",
     {
+      annotations: { readOnlyHint: true },
       description:
         "Read the contents of a file. Returns text content for text files " +
         "and base64 for binary files. Files larger than 10MB are rejected.",
@@ -352,6 +353,7 @@ function registerListDirectory(server: McpServer): void {
   server.registerTool(
     "list_directory",
     {
+      annotations: { readOnlyHint: true },
       description:
         "List the contents of a directory. Returns file and directory names " +
         "with type indicators ([FILE] / [DIR]).",
@@ -535,6 +537,7 @@ function registerSearchFiles(server: McpServer): void {
   server.registerTool(
     "search_files",
     {
+      annotations: { readOnlyHint: true },
       description:
         "Recursively search for files and directories matching a pattern. " +
         "The pattern supports glob-style matching (*.ts, test*, etc.). " +
@@ -643,6 +646,7 @@ function registerGetFileInfo(server: McpServer): void {
   server.registerTool(
     "get_file_info",
     {
+      annotations: { readOnlyHint: true },
       description:
         "Get detailed metadata about a file or directory: size, timestamps, " +
         "permissions, and type.",
@@ -696,6 +700,7 @@ function registerListAllowedDirectories(server: McpServer): void {
   server.registerTool(
     "list_allowed_directories",
     {
+      annotations: { readOnlyHint: true },
       description:
         "List the directories this MCP server is allowed to access. " +
         "All file operations are restricted to these roots.",
