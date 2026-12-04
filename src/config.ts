@@ -342,6 +342,62 @@ export const OWNER_CLIENT_ID = process.env.OWNER_CLIENT_ID?.trim().toLowerCase()
 if (OWNER_CLIENT_ID && (!OWNER_USER_ID || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(OWNER_CLIENT_ID))) {
   throw new Error("OWNER_CLIENT_ID must be a paired client UUID and requires OWNER_USER_ID");
 }
+
+/**
+ * Paired client ids that may run an allowlisted command without an interactive
+ * approval card, without becoming the owner.
+ *
+ * Why this exists instead of a second owner: `isBoundOwnerToken` compares against
+ * a single id, so widening owner meant either demoting the existing owner or
+ * turning owner into a set. Both move the trust boundary for *every* owner-only
+ * tool. A non-owner agent that needs to run a build does not need the authority
+ * to revoke clients or submit development tasks.
+ *
+ * The allowlist is the actual gate. Owners skip command approval wholesale
+ * (`OWNER_COMMAND_POLICY=direct`); these clients may only run commands whose
+ * normalized form is listed in TRUSTED_COMMAND_ALLOWLIST, matched exactly. A
+ * command outside the list still takes the normal approval path, which an
+ * unsupported client simply cannot answer — the same outcome as today.
+ *
+ * Empty by default: with no ids configured, behaviour is unchanged.
+ */
+export const TRUSTED_COMMAND_CLIENTS: string[] = (() => {
+  const raw = process.env.TRUSTED_COMMAND_CLIENTS?.trim();
+  if (!raw) return [];
+  const ids = raw
+    .split(",")
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const invalid = ids.filter((id) => !uuidPattern.test(id));
+  if (invalid.length > 0) {
+    throw new Error(`TRUSTED_COMMAND_CLIENTS entries must be paired client UUIDs: ${invalid.join(", ")}`);
+  }
+  return [...new Set(ids)];
+})();
+
+/**
+ * Commands a TRUSTED_COMMAND_CLIENTS client may run without approval, matched
+ * against the classifier's normalized form (collapsed whitespace, trimmed).
+ *
+ * Deliberately exact-match rather than prefix or executable-name matching: a
+ * prefix rule for `npm` would also admit `npm exec`, and an executable rule
+ * would admit every argument combination of that binary. Entries should be the
+ * fixed verification commands this deployment actually uses.
+ */
+export const TRUSTED_COMMAND_ALLOWLIST: string[] = (() => {
+  const raw = process.env.TRUSTED_COMMAND_ALLOWLIST?.trim();
+  if (!raw) return [];
+  return [...new Set(
+    raw
+      .split(",")
+      .map((value) => value.trim().replace(/\s+/g, " "))
+      .filter(Boolean),
+  )];
+})();
+if (TRUSTED_COMMAND_ALLOWLIST.length > 0 && TRUSTED_COMMAND_CLIENTS.length === 0) {
+  throw new Error("TRUSTED_COMMAND_ALLOWLIST requires TRUSTED_COMMAND_CLIENTS to list at least one client id");
+}
 export type GitCommandPolicy = "approval" | "soft_owner";
 export const GIT_COMMAND_POLICY: GitCommandPolicy = envEnum(
   "GIT_COMMAND_POLICY",

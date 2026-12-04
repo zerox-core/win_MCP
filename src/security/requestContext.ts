@@ -36,6 +36,17 @@ export interface RequestContext {
   userId: string | null;
   /** Optional email supplied by the configured trusted header. */
   email: string | null;
+  /**
+   * Paired client id this request authenticated with, when it used a pairing
+   * key rather than the shared token. Undefined for shared-token and anonymous
+   * calls.
+   *
+   * Carried here because the verified id lives on the Express request in a
+   * WeakMap, which a tool handler cannot reach. Authorisation that must
+   * distinguish "which paired client" (rather than "which claimed user") reads
+   * this, so it cannot be forged with a header.
+   */
+  clientId?: string;
   /** Current-call directory roots granted with allow_once. Never persisted. */
   authorizedDirectoryRoots?: CanonicalDirectoryRoot[];
 }
@@ -58,10 +69,12 @@ export function extractRequestContext(req: Request): RequestContext {
   // The owner name is reserved even before an operator configures a binding.
   const ownerClaimDenied = Boolean(OWNER_USER_ID && claimedUserId === OWNER_USER_ID &&
     (!OWNER_CLIENT_ID || verifiedPairedClientId(req) !== OWNER_CLIENT_ID));
+  const clientId = verifiedPairedClientId(req);
   return {
     token: (req as Request & { authToken?: string }).authToken ?? "",
     userId: ownerClaimDenied ? null : claimedUserId,
     email: readIdentityValue(req.get(AUTH_EMAIL_HEADER)),
+    ...(clientId ? { clientId } : {}),
   };
 }
 
@@ -89,6 +102,18 @@ export function getRequestToken(): string {
 
 export function getRequestUserId(): string | null {
   return storage.getStore()?.userId ?? null;
+}
+
+/**
+ * Paired client id this request authenticated with, or null when it used the
+ * shared token / no credential.
+ *
+ * Unlike `getRequestUserId()`, this value cannot be influenced by a request
+ * header: it comes from a successful constant-time match against a stored key
+ * digest. Use it for any decision where "which client" matters.
+ */
+export function getRequestClientId(): string | null {
+  return storage.getStore()?.clientId ?? null;
 }
 
 export function getRequestEmail(): string | null {
