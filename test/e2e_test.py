@@ -27,23 +27,60 @@ if hasattr(sys.stdout, "reconfigure"):
 SERVER_PORT = 3013
 BASE_URL = f"http://127.0.0.1:{SERVER_PORT}"
 MCP_URL = f"{BASE_URL}/mcp"
+# Shared transport credential. It authenticates the request but deliberately
+# carries no identity: a shared key must never stand in for the owner.
 TOKEN = secrets.token_hex(24)
+OWNER_USER_ID = "owner"
 WORKSPACE = tempfile.mkdtemp(prefix="win-mcp-e2e-")
 APPROVAL_DATA_DIR = tempfile.mkdtemp(prefix="win-mcp-approval-")
 LOG_DIR = tempfile.mkdtemp(prefix="win-mcp-logs-")
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SEED_HELPER = os.path.join(PROJECT_DIR, "test", "helpers", "seed-paired-client.mjs")
+
+# Populated by seed_paired_client() before the server boots.
+OWNER_CLIENT_KEY = None
+OWNER_CLIENT_ID = None
 
 HEADERS = {
     "Content-Type": "application/json",
     "Accept": "application/json, text/event-stream",
     "Authorization": f"Bearer {TOKEN}",
-    "x-aily-user": "owner",
+    "x-aily-user": OWNER_USER_ID,
 }
 
 HEADERS_NO_AUTH = {
     "Content-Type": "application/json",
     "Accept": "application/json, text/event-stream",
 }
+
+
+def seed_paired_client():
+    """Mint a paired client and return (clientId, clientKey).
+
+    Since 1c00426 only a *verified* paired client whose id equals
+    OWNER_CLIENT_ID may speak as the owner; a shared MCP_AUTH_TOKEN plus a bare
+    `x-aily-user: owner` header is intentionally dropped, which left every
+    directory-dependent assertion failing with DIRECTORY_IDENTITY_REQUIRED.
+
+    The registry is not hand-written here: `clients.json` stores only a key
+    digest, so the fixture reuses the compiled ClientRegistry through the same
+    helper the Node suite uses (seedPairedClient in test/support/clientKey.mjs).
+    """
+    if not os.path.exists(SEED_HELPER):
+        raise RuntimeError(f"missing pairing helper: {SEED_HELPER}")
+    proc = subprocess.run(
+        ["node", SEED_HELPER, APPROVAL_DATA_DIR, "python-e2e-owner"],
+        cwd=PROJECT_DIR,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"seeded pairing client failed ({proc.returncode}): {proc.stderr.strip()[:400]}"
+        )
+    payload = json.loads(proc.stdout.strip().splitlines()[-1])
+    return payload["clientId"], payload["clientKey"]
 
 
 def parse_sse_response(text):
@@ -101,9 +138,17 @@ def main():
         f.write("secret-token-test")
 
     # Start server
+    # Owner-bound identity: mint a paired client first, then start the server
+    # with OWNER_CLIENT_ID pointing at it. Requests authenticate with this
+    # client's key, which is the only way to be recognised as the owner.
+    global OWNER_CLIENT_KEY, OWNER_CLIENT_ID
+    OWNER_CLIENT_ID, OWNER_CLIENT_KEY = seed_paired_client()
+    HEADERS["Authorization"] = f"Bearer {OWNER_CLIENT_KEY}"
+
     env = os.environ.copy()
     env["ALLOWED_DIRS"] = ""
-    env["OWNER_USER_ID"] = "owner"
+    env["OWNER_USER_ID"] = OWNER_USER_ID
+    env["OWNER_CLIENT_ID"] = OWNER_CLIENT_ID
     env["OWNER_DEFAULT_DIRS"] = WORKSPACE
     env["MCP_AUTH_TOKEN"] = TOKEN
     env["AUTH_MODE"] = "none"
