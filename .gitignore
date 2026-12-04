@@ -62,3 +62,6 @@ local-workspaces.json
 /oauth-prod/fill-upstream-key.mjs
 /oauth-prod/pair-bridge.mjs
 /oauth-prod/edit-tunnel-config.mjs
+
+# Browser control lives in its own repository (F:\browser-bridge); never track here
+/browser-bridge/
