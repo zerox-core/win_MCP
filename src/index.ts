@@ -60,6 +60,7 @@ import {
 import { approvalStore } from "./security/approvalStore.js";
 import { ClientRegistry, PairingCodeRegistry } from "./security/clientPairing.js";
 import { registerPairingRoutes } from "./security/pairingRoutes.js";
+import { loadOrCreateLocalAdminSecret } from "./security/localAdmin.js";
 import { guidePublicHost, isInteractive } from "./security/publicHostGuide.js";
 import { approvalStateCodec } from "./security/approvalState.js";
 import { cleanupTrash } from "./security/trash.js";
@@ -422,7 +423,17 @@ const app: Express = createMcpExpressApp({
 app.all(MCP_ENDPOINT, corsPreflight);
 
 // Pairing endpoints must be reachable before a client holds any credential.
-registerPairingRoutes({ app, registry: pairingRegistry, clients: clientRegistry, publicBaseUrl });
+// The local admin secret lets the loopback control panel manage clients without
+// holding an owner key; it is generated on first start next to the other
+// protected state.
+const localAdminSecret = loadOrCreateLocalAdminSecret(APPROVAL_DATA_DIR);
+registerPairingRoutes({
+  app,
+  registry: pairingRegistry,
+  clients: clientRegistry,
+  publicBaseUrl,
+  localAdminSecret,
+});
 
 // --- Auth + rate-limit middleware (Phase 3) ------------------------------
 // Applied only to the MCP endpoint; /health remains open for monitoring.
