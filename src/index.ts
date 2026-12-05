@@ -29,7 +29,7 @@ import {
   DEV_TASK_QUEUE_TIMEOUT_MS,
   DIRECTORY_APPROVAL_FALLBACK,
   GIT_COMMAND_POLICY,
-  OWNER_CLIENT_ID,
+  OWNER_CLIENT_IDS,
   OWNER_COMMAND_POLICY,
   HOST,
   MCP_ENDPOINT,
@@ -652,8 +652,14 @@ function announceStartup(): void {
     `Tools: ${TOOL_NAMES.length}`,
   ];
   if (AUTH_MODE === "pin") lines.push("PIN: configured via AUTH_PIN (value hidden)");
-  if (!OWNER_CLIENT_ID || !clientRegistry.list().some(({ id }) => id === OWNER_CLIENT_ID)) {
-    lines.push("Owner access is disabled. Pair a dedicated client and set OWNER_USER_ID and OWNER_CLIENT_ID locally.");
+  const pairedIds = new Set(clientRegistry.list().map(({ id }) => id));
+  const missingOwners = OWNER_CLIENT_IDS.filter((id) => !pairedIds.has(id));
+  if (OWNER_CLIENT_IDS.length === 0 || missingOwners.length === OWNER_CLIENT_IDS.length) {
+    lines.push("Owner access is disabled. Pair a dedicated client and set OWNER_USER_ID and OWNER_CLIENT_IDS locally.");
+  } else if (missingOwners.length > 0) {
+    lines.push(
+      `Owner clients not currently paired (ignored until paired): ${missingOwners.join(", ")}`,
+    );
   }
   process.stderr.write(`${lines.join("\n")}\n`);
 
