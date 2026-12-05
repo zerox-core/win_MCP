@@ -368,11 +368,85 @@ async function probeMcpHealth() {
   };
 }
 
+/** Directory holding the server's protected state (keys, registry, secret). */
+function approvalDataDir() {
+  return (
+    process.env.APPROVAL_DATA_DIR?.trim() ||
+    path.join(process.env.LOCALAPPDATA || "", "win-mcp")
+  );
+}
+
+/**
+ * The shared secret the MCP server generates for loopback administration.
+ *
+ * Reading it from the same protected directory is what lets the panel revoke a
+ * client without ever holding an owner key: the server verifies this value plus
+ * the loopback peer, and nothing arriving through the tunnel can supply either.
+ */
+function readLocalAdminSecret() {
+  try {
+    const raw = fs.readFileSync(path.join(approvalDataDir(), "local-admin.secret"), "utf8").trim();
+    return raw.length >= 32 ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Call a local-only admin route on the MCP server. */
+function callLocalAdmin(method, pathname, body) {
+  return new Promise((resolve) => {
+    const secret = readLocalAdminSecret();
+    if (!secret) {
+      resolve({
+        status: 0,
+        body: {
+          ok: false,
+          error: "本机管理密钥不可用。请先重启一次 WinMCP 服务（面板需要它才能管理客户端）。",
+        },
+      });
+      return;
+    }
+    const payload = body ? JSON.stringify(body) : "";
+    const request = http.request(
+      {
+        host: "127.0.0.1",
+        port: MCP_PORT,
+        path: pathname,
+        method,
+        timeout: 8000,
+        headers: {
+          "x-winmcp-local-admin": secret,
+          ...(payload
+            ? { "content-type": "application/json", "content-length": Buffer.byteLength(payload) }
+            : {}),
+        },
+      },
+      (res) => {
+        let text = "";
+        res.on("data", (chunk) => (text += chunk));
+        res.on("end", () => {
+          try {
+            resolve({ status: res.statusCode, body: JSON.parse(text) });
+          } catch {
+            resolve({ status: res.statusCode, body: { ok: false, error: "响应无法解析" } });
+          }
+        });
+      },
+    );
+    request.on("timeout", () => {
+      request.destroy();
+      resolve({ status: 0, body: { ok: false, error: "连接 MCP 服务超时" } });
+    });
+    request.on("error", (error) =>
+      resolve({ status: 0, body: { ok: false, error: `无法连接 MCP 服务：${error.message}` } }),
+    );
+    request.end(payload || undefined);
+  });
+}
+
 /** Which paired clients exist, read from the registry file (digests only). */
 function readPairedClients() {
-  const dataDir = process.env.APPROVAL_DATA_DIR?.trim() ||
-    path.join(process.env.LOCALAPPDATA || "", "win-mcp");
-  const file = path.join(dataDir, "clients.json");
+  const file = path.join(approvalDataDir(), "clients.json");
   try {
     const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
     const clients = Array.isArray(parsed.clients) ? parsed.clients : [];
@@ -416,38 +490,94 @@ function buildCapabilities(env) {
   const dirs = (env.ALLOWED_DIRS ?? "").split(",").map((v) => v.trim()).filter(Boolean);
   const ownerDirs = (env.OWNER_DEFAULT_DIRS ?? "").split(",").map((v) => v.trim()).filter(Boolean);
 
-  const capabilities = [];
-  capabilities.push({
-    area: "读写文件",
-    available: dirs.length > 0 || ownerDirs.length > 0,
-    reason: dirs.length > 0 || ownerDirs.length > 0 ? null : "未配置 ALLOWED_DIRS / OWNER_DEFAULT_DIRS，文件操作不可用。",
-    detail: `${dirs.length} 个公共目录，${ownerDirs.length} 个 owner 专属目录`,
+  const mb = (raw, fallback) => {
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? `${Math.round(n / 1024 / 1024)} MB` : fallback;
+  };
+  const seconds = (raw, fallback) => {
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? `${Math.round(n / 1000)} 秒` : fallback;
+  };
+
+  const readLimit = mb(env.MAX_READ_BYTES, "50 MB");
+  const writeLimit = mb(env.MAX_WRITE_BYTES, "5 MB");
+  const cmdTimeout = seconds(env.COMMAND_TIMEOUT_MS, "30 秒");
+  const sensitive = env.CONSENT_SENSITIVE_FILE !== "allow";
+  const ownerDirect = env.OWNER_COMMAND_POLICY === "direct";
+  const allDirs = [...new Set([...dirs, ...ownerDirs])];
+
+  // 每条能力都回答三个问题：能做什么、边界在哪、没开时是什么后果。
+  // 不用「几个工具」这类数字——用户要的是能力，不是清单长度。
+  const items = [];
+
+  items.push({
+    key: "files",
+    title: "读写文件",
+    on: allDirs.length > 0,
+    can: "浏览目录、按名字或内容搜索、读代码和文档、新建和修改文件、做局部补丁。",
+    limits: allDirs.length > 0
+      ? [
+          `只能碰这些目录：${allDirs.join("、")}`,
+          `单个文件读取上限 ${readLimit}，写入上限 ${writeLimit}`,
+          sensitive ? "读写密钥、.env 这类敏感文件时，每次都要你确认" : null,
+        ].filter(Boolean)
+      : [],
+    blocked: allDirs.length > 0 ? null : "还没指定允许访问的目录，AI 无法读写任何文件。",
   });
-  capabilities.push({
-    area: "执行命令",
-    available: true,
-    reason: null,
-    detail:
-      env.OWNER_COMMAND_POLICY === "direct"
-        ? "owner 直接执行，其他客户端仍需审批"
-        : "所有客户端都需要审批",
+
+  items.push({
+    key: "commands",
+    title: "运行命令和 Git 操作",
+    on: true,
+    can: "在允许的目录里执行终端命令；查看 Git 状态、比对代码改动、走常用 Git 流程。",
+    limits: [
+      ownerDirect ? "机主客户端可直接执行，其他客户端仍需你确认" : "任何客户端执行前都会先问你",
+      allowlist.length && trusted.size
+        ? `其中 ${allowlist.length} 条常用命令已放行，不需要每次确认`
+        : null,
+      `单条命令最长运行 ${cmdTimeout}`,
+    ].filter(Boolean),
+    blocked: null,
   });
-  capabilities.push({
-    area: "免审批命令",
-    available: allowlist.length > 0 && trusted.size > 0,
-    reason:
-      allowlist.length > 0 && trusted.size > 0
-        ? null
-        : "未配置 TRUSTED_COMMAND_CLIENTS + TRUSTED_COMMAND_ALLOWLIST。",
-    detail: allowlist.length > 0 ? `${allowlist.length} 条命令，${trusted.size} 个受信客户端` : "未启用",
+
+  items.push({
+    key: "web",
+    title: "查网页和对话协作",
+    on: true,
+    can: "按你的要求抓取指定网页的正文来查资料；拿不准时先反问你；把任务拆成待办清单。",
+    limits: ["只在你明确要求时访问你给的地址，不会自己乱跑或上传本地文件"],
+    blocked: null,
   });
-  capabilities.push({
-    area: "owner 专属工具",
-    available: owners.size > 0,
-    reason: owners.size > 0 ? null : "未配置 owner 客户端，20 个开发/管理工具对所有客户端不可用。",
-    detail: owners.size > 0 ? `${owners.size} 个 owner 客户端` : "未启用",
+
+  const ownerOn = owners.size > 0;
+  items.push({
+    key: "build",
+    title: "构建、调试和本地服务",
+    on: ownerOn,
+    can: "管理本地项目，触发构建和自动化测试（Windows 桌面、Android、Java、Python、Node.js），启停本地测试服务，查看后台任务日志。",
+    limits: ownerOn ? ["这类高权限操作只对机主客户端开放"] : [],
+    blocked: ownerOn ? null : "还没绑定机主客户端，普通客户端即使连上也调不动这些功能。",
   });
-  return capabilities;
+
+  items.push({
+    key: "admin",
+    title: "改环境、传大文件、管客户端",
+    on: ownerOn,
+    can: "检查并调整本机开发工具链、传输安装包等大文件、查看和吊销其他已接入的 AI 客户端。",
+    limits: ownerOn ? ["只对机主客户端开放"] : [],
+    blocked: ownerOn ? null : "尚未绑定机主客户端。",
+  });
+
+  return {
+    // 一行总览，让用户三秒内知道这台机器的安全水位
+    summary: {
+      directories: allDirs.length,
+      commandApproval: ownerDirect ? "机主免审" : "需确认",
+      ownerBound: ownerOn,
+      exemptCommands: allowlist.length,
+    },
+    items,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -466,6 +596,128 @@ function sendJson(res, status, body) {
     "cache-control": "no-store",
   });
   res.end(text);
+}
+
+// ---------------------------------------------------------------------------
+// New-client provisioning
+//
+// The panel cannot mint pairing codes: only the running MCP server owns the
+// PairingCodeRegistry, and `issue_code` is an owner-only MCP tool. What the
+// panel *can* do is watch for the code the server already printed and redeem it
+// on the operator's behalf, because `POST /pair` on the MCP server is
+// deliberately unauthenticated — the code itself is the credential.
+//
+// So the flow is: the operator asks their existing owner client for a new code
+// (one sentence), the server prints it to its log, and this panel picks it up
+// here. The redemption happens over loopback, and the resulting key is returned
+// once, never stored.
+// ---------------------------------------------------------------------------
+
+/** Where the MCP server's stdout lands, depending on how it was launched. */
+const MCP_LOG_CANDIDATES = [
+  path.join(ROOT, "logs", "daemon-win-mcp.log"),
+  path.join(ROOT, "logs", "desktop-mcp.out.log"),
+  path.join(ROOT, "logs", "server_out.log"),
+];
+
+/**
+ * The most recent pairing code the server printed, if it has not expired.
+ *
+ * The server prints a block like:
+ *   One-time code:  9TRT-50GW
+ *   Expires:        2026-12-05T11:12:10.957Z
+ * and re-prints on every restart, so scan backwards for the last pair.
+ */
+function readLatestPairCode() {
+  let newest = null;
+  for (const file of MCP_LOG_CANDIDATES) {
+    let text;
+    try {
+      const stat = fs.statSync(file);
+      // A very long log costs nothing to avoid: pairing blocks are at the tail.
+      const start = Math.max(0, stat.size - 256 * 1024);
+      const fd = fs.openSync(file, "r");
+      const buffer = Buffer.alloc(stat.size - start);
+      fs.readSync(fd, buffer, 0, buffer.length, start);
+      fs.closeSync(fd);
+      text = buffer.toString("utf8");
+    } catch {
+      continue;
+    }
+    const pattern = /One-time code:\s*([A-Z0-9]{4}-[A-Z0-9]{4})\s*\r?\n\s*Expires:\s*([0-9T:.\-]+Z)/g;
+    let match;
+    while ((match = pattern.exec(text)) !== null) {
+      const issuedFor = { code: match[1], expiresAt: match[2] };
+      if (!newest || new Date(issuedFor.expiresAt) > new Date(newest.expiresAt)) newest = issuedFor;
+    }
+  }
+  if (!newest) return null;
+  const expired = new Date(newest.expiresAt).getTime() <= Date.now();
+  return { ...newest, expired };
+}
+
+/** Ask the MCP server whether a code is still outstanding, without a credential. */
+function probePairingStatus() {
+  return new Promise((resolve) => {
+    const request = http.get(
+      { host: "127.0.0.1", port: MCP_PORT, path: "/pair/status", timeout: 2000 },
+      (res) => {
+        let body = "";
+        res.on("data", (chunk) => (body += chunk));
+        res.on("end", () => {
+          try {
+            resolve(JSON.parse(body));
+          } catch {
+            resolve(null);
+          }
+        });
+      },
+    );
+    request.on("timeout", () => {
+      request.destroy();
+      resolve(null);
+    });
+    request.on("error", () => resolve(null));
+  });
+}
+
+/** Redeem a pairing code for a new client key. Never persisted. */
+function redeemPairCode(code, label) {
+  return new Promise((resolve) => {
+    const payload = JSON.stringify({ code, ...(label ? { label } : {}) });
+    const request = http.request(
+      {
+        host: "127.0.0.1",
+        port: MCP_PORT,
+        path: "/pair",
+        method: "POST",
+        timeout: 8000,
+        headers: {
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(payload),
+        },
+      },
+      (res) => {
+        let body = "";
+        res.on("data", (chunk) => (body += chunk));
+        res.on("end", () => {
+          try {
+            resolve({ status: res.statusCode, body: JSON.parse(body) });
+          } catch {
+            resolve({ status: res.statusCode, body: { ok: false, error: "响应无法解析" } });
+          }
+        });
+      },
+    );
+    request.on("timeout", () => {
+      request.destroy();
+      resolve({ status: 0, body: { ok: false, error: "连接 MCP 服务超时" } });
+    });
+    request.on("error", (error) =>
+      resolve({ status: 0, body: { ok: false, error: `无法连接 MCP 服务：${error.message}` } }),
+    );
+    request.end(payload);
+  });
 }
 
 function readJsonBody(req, limit = 512 * 1024) {
@@ -570,7 +822,136 @@ async function handleApi(req, res, pathname) {
           ? `https://${values.PUBLIC_HOST}${values.MCP_ENDPOINT || "/mcp"}`
           : null,
       },
+      // Everything the page needs to render "paste this into your client".
+      connection: {
+        endpoint: values.PUBLIC_HOST
+          ? `https://${values.PUBLIC_HOST}${values.MCP_ENDPOINT || "/mcp"}`
+          : `http://127.0.0.1:${MCP_PORT}${values.MCP_ENDPOINT || "/mcp"}`,
+        authHeader: values.AUTH_USER_HEADER || "x-aily-user",
+        ownerUserId: values.OWNER_USER_ID || "",
+        authMode: values.AUTH_MODE || "pin",
+        publicHost: values.PUBLIC_HOST || "",
+        isPublic: Boolean(values.PUBLIC_HOST),
+      },
+      pairing: readLatestPairCode(),
     });
+    return true;
+  }
+
+  if (pathname === "/api/pair/status") {
+    const [status, latest] = await Promise.all([probePairingStatus(), Promise.resolve(readLatestPairCode())]);
+    sendJson(res, 200, {
+      ok: true,
+      server: status,
+      latestCode: latest
+        ? { code: latest.code, expiresAt: latest.expiresAt, expired: latest.expired }
+        : null,
+    });
+    return true;
+  }
+
+  if (pathname === "/api/pair/redeem" && req.method === "POST") {
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: error.message });
+      return true;
+    }
+    const label = typeof body?.label === "string" ? body.label.trim().slice(0, 64) : "";
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(label)) {
+      sendJson(res, 400, { ok: false, error: "标签只能包含字母、数字、点、下划线或连字符（1–64 位）" });
+      return true;
+    }
+    // Prefer the code the operator typed, else the freshest one from the log.
+    let code = typeof body?.code === "string" ? body.code.trim().toUpperCase() : "";
+    if (!code) {
+      const latest = readLatestPairCode();
+      if (!latest) {
+        sendJson(res, 409, { ok: false, error: "没找到可用的配对码。请先让已连接的客户端签发一个。" });
+        return true;
+      }
+      if (latest.expired) {
+        sendJson(res, 409, { ok: false, error: "最近的配对码已过期，请重新签发一个。" });
+        return true;
+      }
+      code = latest.code;
+    }
+    const result = await redeemPairCode(code, label);
+    sendJson(res, result.status || 502, result.body);
+    return true;
+  }
+
+  // 面板无法主动签发配对码（那是 owner-only 的 MCP 工具），但重启服务会让它
+  // 在日志里打印一个新码。这条路径让用户「一步」拿到配置，代价是断开已有连接
+  // 几秒钟——所以必须由用户明确点按钮触发，绝不做成副作用。
+  if (pathname === "/api/pair/restart-and-issue" && req.method === "POST") {
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: error.message });
+      return true;
+    }
+    const label = typeof body?.label === "string" ? body.label.trim().slice(0, 64) : "";
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(label)) {
+      sendJson(res, 400, { ok: false, error: "标签只能包含字母、数字、点、下划线或连字符（1–64 位）" });
+      return true;
+    }
+
+    const before = readLatestPairCode()?.code ?? null;
+
+    const restarted = await new Promise((resolve) => {
+      runRestart((error, output) => resolve({ error, output }));
+    });
+    if (restarted.error) {
+      sendJson(res, 500, {
+        ok: false,
+        error: `重启服务失败：${restarted.error.message}`,
+      });
+      return true;
+    }
+
+    // 重启后服务端会先写日志再开放端口；给它时间把新的配对码打出来。
+    let fresh = null;
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const candidate = readLatestPairCode();
+      if (candidate && candidate.code !== before && !candidate.expired) {
+        fresh = candidate;
+        break;
+      }
+    }
+    if (!fresh) {
+      sendJson(res, 504, {
+        ok: false,
+        error: "服务已重启，但没有读到新的配对码。请稍后重试，或改用「通过已连接客户端授权」。",
+      });
+      return true;
+    }
+
+    const result = await redeemPairCode(fresh.code, label);
+    sendJson(res, result.status || 502, result.body);
+    return true;
+  }
+
+  if (pathname === "/api/clients/revoke" && req.method === "POST") {
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: error.message });
+      return true;
+    }
+    const identifier = typeof body?.id === "string" ? body.id.trim() : "";
+    if (!identifier) {
+      sendJson(res, 400, { ok: false, error: "缺少要删除的客户端 ID" });
+      return true;
+    }
+    // 走服务端的权威撤销接口，而不是直接改 clients.json：
+    // 注册表把权威列表放在内存里，带外改文件会在下一次写入时被覆盖回去。
+    const result = await callLocalAdmin("POST", "/clients/local-revoke", { id: identifier });
+    sendJson(res, result.status || 502, result.body);
     return true;
   }
 

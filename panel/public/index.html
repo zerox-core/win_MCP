@@ -3,71 +3,109 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>WinMCP 控制面板</title>
+    <title>WinMCP 接入面板</title>
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
     <header class="topbar">
-      <h1>WinMCP 控制面板</h1>
+      <div class="brand">
+        <span class="logo" aria-hidden="true">◆</span>
+        <div>
+          <h1>WinMCP 接入面板</h1>
+          <p class="sub">让你自己的 AI 客户端，安全地使用这台电脑。</p>
+        </div>
+      </div>
       <div class="status" id="status">连接中…</div>
     </header>
 
     <main>
+      <!-- 1. 一眼看清状态 -->
+      <section class="card" id="overview-card">
+        <div class="card-head">
+          <h2>服务状态</h2>
+        </div>
+        <div id="overview" class="overview">
+          <div class="skeleton">正在检查…</div>
+        </div>
+      </section>
+
+      <!-- 2. 核心任务：加一个客户端 -->
+      <section class="card accent" id="provision-card">
+        <div class="card-head">
+          <h2>添加一个客户端</h2>
+          <span class="tip" tabindex="0" data-tip="每次添加都会生成一把独立的新钥匙。它们互不影响，将来想停用某一个，只管它自己就行。">?</span>
+        </div>
+
+        <p class="lead">三步：选客户端类型 → 起个名字 → 复制发给它。</p>
+
+        <div class="setup-form">
+          <div class="setup-field">
+            <label>它是什么客户端</label>
+            <div class="choice-row" id="client-kind">
+              <button type="button" class="choice active" data-kind="chat">
+                <strong>对话式</strong>
+                <span>飞书 Aily、豆包</span>
+              </button>
+              <button type="button" class="choice" data-kind="config">
+                <strong>配置文件式</strong>
+                <span>Claude Desktop、Cursor、Cline</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="setup-field">
+            <label for="new-label">
+              给它起个名字
+              <span class="tip" tabindex="0" data-tip="只是备注，方便你日后在列表里认出来是哪台设备。名字不影响权限。">?</span>
+            </label>
+            <input id="new-label" type="text" placeholder="例如：muse2、办公室电脑、手机" maxlength="64" />
+          </div>
+
+          <button type="button" class="primary wide" id="generate">生成配置</button>
+        </div>
+
+        <div id="provision-result" class="provision-result" hidden></div>
+      </section>
+
+      <!-- 3. 已连接 -->
       <section class="card">
-        <h2>能做什么</h2>
-        <p class="hint">根据当前配置推出来的实际能力。改配置后需要重启才生效。</p>
+        <div class="card-head">
+          <h2>已连接的客户端</h2>
+          <span class="tip" tabindex="0" data-tip="每个客户端有自己的钥匙。想停用某一个，吊销它的钥匙即可，不会影响其他人。">?</span>
+        </div>
+        <div id="clients" class="client-list"></div>
+      </section>
+
+      <!-- 4. 能力 -->
+      <section class="card">
+        <div class="card-head">
+          <h2>这台电脑允许 AI 做什么</h2>
+          <span class="tip" tabindex="0" data-tip="根据当前配置实时算出来的真实能力。连不上或工具报错时，先看这里。">?</span>
+        </div>
+        <div id="cap-summary" class="cap-summary"></div>
         <div id="capabilities" class="capability-list"></div>
       </section>
 
+      <!-- 5. 高级设置 -->
       <section class="card">
-        <h2>服务状态</h2>
-        <div id="services" class="service-list"></div>
-      </section>
-
-      <section class="card">
-        <h2>接入信息</h2>
-        <p class="hint">把这些填进客户端的 MCP 配置。</p>
-        <div class="field-row">
-          <label>本地地址</label>
-          <div class="copy-row">
-            <code id="endpoint-local">—</code>
-            <button type="button" data-copy="endpoint-local">复制</button>
-          </div>
-        </div>
-        <div class="field-row">
-          <label>公网地址</label>
-          <div class="copy-row">
-            <code id="endpoint-public">—</code>
-            <button type="button" data-copy="endpoint-public">复制</button>
-          </div>
-        </div>
-      </section>
-
-      <section class="card">
-        <h2>已配对客户端</h2>
-        <p class="hint">每个客户端一把独立密钥，可单独吊销。</p>
-        <table id="clients">
-          <thead>
-            <tr><th>标签</th><th>客户端 ID</th><th>最后使用</th><th></th></tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-      </section>
-
-      <section class="card">
-        <h2>配置</h2>
-        <p class="hint">只列出可安全修改的项。密钥类留空表示不修改。</p>
-        <form id="config-form">
-          <div id="config-groups"></div>
-          <div class="actions">
-            <button type="submit" class="primary">保存</button>
-            <button type="button" id="restart">重启服务</button>
-            <span id="save-status" class="hint"></span>
-          </div>
-        </form>
+        <details id="advanced">
+          <summary>
+            <span>高级设置</span>
+            <span class="summary-hint">平时不用动，改完要重启才生效</span>
+          </summary>
+          <form id="config-form">
+            <div id="config-groups"></div>
+            <div class="actions">
+              <button type="submit" class="primary">保存</button>
+              <button type="button" id="restart">重启服务</button>
+              <span id="save-status" class="hint"></span>
+            </div>
+          </form>
+        </details>
       </section>
     </main>
 
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script src="/app.js"></script>
   </body>
 </html>

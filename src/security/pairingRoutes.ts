@@ -5,19 +5,29 @@
  *   GET  /pair/status        whether an unexpired code is outstanding
  *   GET  /clients            list paired clients (bound owner)
  *   POST /clients/revoke     revoke one client by id or label (bound owner)
+ *   POST /clients/local-revoke  revoke from the loopback control panel
  *
  * The /pair endpoints are unauthenticated by design: the code *is* the
  * credential being exchanged, and requiring an existing credential would
  * defeat the point. The /clients endpoints are authenticated, because listing
  * or revoking clients is an administrative action.
+ *
+ * `local-revoke` exists because the panel is a separate process on the same
+ * machine: it has no owner key and should not need one just to let the operator
+ * drop a device they own. It is gated on two things instead — the request must
+ * arrive on loopback from loopback, and it must carry the shared local admin
+ * secret that the panel reads from the same protected data directory. A remote
+ * client reaching this server through the public tunnel cannot satisfy either.
  */
 
 import type { Express, Request, Response } from "express";
+import { timingSafeEqual } from "node:crypto";
 import { logger } from "../security/logger.js";
 import type { ClientRegistry, PairingCodeRegistry } from "../security/clientPairing.js";
 import { extractToken, isBoundOwnerToken } from "../security/auth.js";
 import { OWNER_USER_ID } from "../config.js";
 import { isAuthenticated } from "../auth/pinAuth.js";
+import { assertLoopbackRequest, authorizeLocalAdmin } from "./localAdmin.js";
 
 export interface PairingRoutesOptions {
   app: Express;
@@ -25,6 +35,11 @@ export interface PairingRoutesOptions {
   clients: ClientRegistry;
   /** Absolute public base URL used to print a copyable pairing hint. */
   publicBaseUrl: () => string;
+  /**
+   * Shared secret that lets the loopback control panel manage clients without
+   * an owner key. Absent in embeddings that have no local panel.
+   */
+  localAdminSecret?: string;
 }
 
 const MAX_BODY_BYTES = 512;
@@ -36,7 +51,7 @@ function bodyOf(req: Request): Record<string, unknown> {
 }
 
 export function registerPairingRoutes(options: PairingRoutesOptions): void {
-  const { app, registry, clients, publicBaseUrl } = options;
+  const { app, registry, clients, publicBaseUrl, localAdminSecret } = options;
 
   const requireAdmin = (req: Request, res: Response): boolean => {
     const token = extractToken(req.headers.authorization);
@@ -44,6 +59,26 @@ export function registerPairingRoutes(options: PairingRoutesOptions): void {
     logger.warn("client_admin_unauthenticated", { ip: req.ip });
     res.status(token ? 403 : 401).json({ ok: false, error: "authenticated bound owner required" });
     return false;
+  };
+
+  /**
+   * Loopback + shared-secret administration, for the local control panel.
+   *
+   * This is intentionally a separate gate from `requireAdmin`: the panel holds
+   * no client key, and requiring an owner key here would push the operator back
+   * into an AI client to do a purely local housekeeping task.
+   */
+  const requireLocalAdmin = (req: Request, res: Response): boolean => {
+    if (!localAdminSecret) {
+      res.status(503).json({ ok: false, error: "local administration is not configured" });
+      return false;
+    }
+    const outcome = authorizeLocalAdmin(req, localAdminSecret);
+    if (!outcome.ok) {
+      res.status(outcome.status).json({ ok: false, error: outcome.error });
+      return false;
+    }
+    return true;
   };
 
   app.post("/pair", (req: Request, res: Response) => {
@@ -122,5 +157,36 @@ export function registerPairingRoutes(options: PairingRoutesOptions): void {
     }
     logger.info("client_revoked", { clientId: revoked.id, label: revoked.label });
     res.json({ ok: true, revoked });
+  });
+
+  /**
+   * Revoke from the local control panel.
+   *
+   * Same effect as `/clients/revoke`, different gate: loopback peer, loopback
+   * Host, and the shared local admin secret. A request tunnelled in from the
+   * internet arrives from the local connector address but carries a public Host
+   * header, and cannot present the secret — so this cannot be driven remotely.
+   */
+  app.post("/clients/local-revoke", (req: Request, res: Response) => {
+    if (!requireLocalAdmin(req, res)) return;
+    const body = bodyOf(req);
+    const identifier = body.id ?? body.label;
+    if (typeof identifier !== "string" || identifier.trim().length === 0) {
+      res.status(400).json({ ok: false, error: "id or label is required" });
+      return;
+    }
+    const revoked = clients.revoke(identifier);
+    if (!revoked) {
+      res.status(404).json({ ok: false, error: "client not found" });
+      return;
+    }
+    logger.info("client_revoked_via_panel", { clientId: revoked.id, label: revoked.label });
+    res.json({ ok: true, revoked });
+  });
+
+  /** Local-only listing so the panel never needs an owner key to render. */
+  app.get("/clients/local-list", (req: Request, res: Response) => {
+    if (!requireLocalAdmin(req, res)) return;
+    res.json({ ok: true, clients: clients.list() });
   });
 }
