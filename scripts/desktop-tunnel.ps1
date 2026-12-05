@@ -72,6 +72,11 @@ switch ($Action) {
         $existing = Get-DaemonPid
         if ($existing) {
             Write-Host "WinMCP daemon is already running. PID: $existing"
+            # Double-clicking again is the natural way to reopen the panel, so
+            # treat it as "show me the panel" rather than doing nothing.
+            $url = "http://127.0.0.1:3101/"
+            Write-Host "Opening the control panel: $url"
+            try { Start-Process $url } catch { Write-Host "Could not open a browser; visit $url" }
             exit 0
         }
         if (-not (Test-Path -LiteralPath $daemon -PathType Leaf)) { throw "Missing $daemon." }
@@ -86,6 +91,20 @@ switch ($Action) {
                 if ($health.status -eq 'ok') {
                     Write-Host 'Local WinMCP is ready on 127.0.0.1:3000.'
                     Write-Host 'Cloudflared + OAuth services are supervised by the daemon (logs\daemon.log).'
+                    # Open the control panel once the server is actually up, so the
+                    # operator lands on a page that can already show real state
+                    # rather than a "services down" screen.
+                    $panelPort = 3101
+                    $panelDeadline = [DateTime]::UtcNow.AddSeconds(15)
+                    while ([DateTime]::UtcNow -lt $panelDeadline) {
+                        try {
+                            $null = Invoke-RestMethod -Uri "http://127.0.0.1:$panelPort/api/state" -TimeoutSec 2
+                            break
+                        } catch { Start-Sleep -Milliseconds 400 }
+                    }
+                    $panelUrl = "http://127.0.0.1:$panelPort/"
+                    Write-Host "Opening the control panel: $panelUrl"
+                    try { Start-Process $panelUrl } catch { Write-Host "Could not open a browser; visit $panelUrl" }
                     exit 0
                 }
             } catch { }

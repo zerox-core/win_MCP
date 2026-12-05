@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>WinMCP 控制面板</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <h1>WinMCP 控制面板</h1>
+      <div class="status" id="status">连接中…</div>
+    </header>
+
+    <main>
+      <section class="card">
+        <h2>能做什么</h2>
+        <p class="hint">根据当前配置推出来的实际能力。改配置后需要重启才生效。</p>
+        <div id="capabilities" class="capability-list"></div>
+      </section>
+
+      <section class="card">
+        <h2>服务状态</h2>
+        <div id="services" class="service-list"></div>
+      </section>
+
+      <section class="card">
+        <h2>接入信息</h2>
+        <p class="hint">把这些填进客户端的 MCP 配置。</p>
+        <div class="field-row">
+          <label>本地地址</label>
+          <div class="copy-row">
+            <code id="endpoint-local">—</code>
+            <button type="button" data-copy="endpoint-local">复制</button>
+          </div>
+        </div>
+        <div class="field-row">
+          <label>公网地址</label>
+          <div class="copy-row">
+            <code id="endpoint-public">—</code>
+            <button type="button" data-copy="endpoint-public">复制</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>已配对客户端</h2>
+        <p class="hint">每个客户端一把独立密钥，可单独吊销。</p>
+        <table id="clients">
+          <thead>
+            <tr><th>标签</th><th>客户端 ID</th><th>最后使用</th><th></th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </section>
+
+      <section class="card">
+        <h2>配置</h2>
+        <p class="hint">只列出可安全修改的项。密钥类留空表示不修改。</p>
+        <form id="config-form">
+          <div id="config-groups"></div>
+          <div class="actions">
+            <button type="submit" class="primary">保存</button>
+            <button type="button" id="restart">重启服务</button>
+            <span id="save-status" class="hint"></span>
+          </div>
+        </form>
+      </section>
+    </main>
+
+    <script src="/app.js"></script>
+  </body>
+</html>
