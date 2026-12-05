@@ -13,6 +13,7 @@ import {
   AUTH_USER_HEADER,
   MCP_AUTH_TOKEN,
   OWNER_CLIENT_ID,
+  isOwnerClientId,
   RATE_LIMIT_PER_MIN,
 } from "../config.js";
 import { checkRateLimit } from "./rateLimit.js";
@@ -98,7 +99,9 @@ export function isAuthorizedToken(token: string | null | undefined): boolean {
 }
 
 export function isBoundOwnerToken(token: string | null | undefined): boolean {
-  return Boolean(OWNER_CLIENT_ID && verifyCredential(token)?.clientId === OWNER_CLIENT_ID);
+  // Any of the configured owner clients counts: ownership is a property of the
+  // user, not of the one device they happened to pair first.
+  return isOwnerClientId(verifyCredential(token)?.clientId);
 }
 
 export function corsPreflight(

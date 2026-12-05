@@ -23,7 +23,7 @@ import {
   AUTH_EMAIL_HEADER,
   AUTH_USER_HEADER,
   AUTH_USER_QUERY_PARAM,
-  OWNER_CLIENT_ID,
+  isOwnerClientId,
   OWNER_USER_ID,
 } from "../config.js";
 import { verifiedPairedClientId } from "./auth.js";
@@ -66,9 +66,14 @@ export function extractRequestContext(req: Request): RequestContext {
     ? readIdentityValue(req.query[AUTH_USER_QUERY_PARAM])
     : null;
   const claimedUserId = headerUserId ?? queryUserId;
-  // The owner name is reserved even before an operator configures a binding.
-  const ownerClaimDenied = Boolean(OWNER_USER_ID && claimedUserId === OWNER_USER_ID &&
-    (!OWNER_CLIENT_ID || verifiedPairedClientId(req) !== OWNER_CLIENT_ID));
+  // The owner name is reserved: claiming it is only honoured from a client that
+  // is actually configured as an owner. Any of the owner clients qualifies —
+  // the same user reaching the machine from several agents keeps one identity.
+  const ownerClaimDenied = Boolean(
+    OWNER_USER_ID &&
+      claimedUserId === OWNER_USER_ID &&
+      !isOwnerClientId(verifiedPairedClientId(req)),
+  );
   const clientId = verifiedPairedClientId(req);
   return {
     token: (req as Request & { authToken?: string }).authToken ?? "",

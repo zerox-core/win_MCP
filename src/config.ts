@@ -338,9 +338,50 @@ function envPathList(name: string): string[] {
  */
 export const ALLOWED_DIRS = envPathList("ALLOWED_DIRS");
 export const OWNER_USER_ID = process.env.OWNER_USER_ID?.trim() ?? "";
-export const OWNER_CLIENT_ID = process.env.OWNER_CLIENT_ID?.trim().toLowerCase() ?? "";
-if (OWNER_CLIENT_ID && (!OWNER_USER_ID || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(OWNER_CLIENT_ID))) {
-  throw new Error("OWNER_CLIENT_ID must be a paired client UUID and requires OWNER_USER_ID");
+
+/**
+ * Paired client ids recognised as the owner.
+ *
+ * The owner is one *user*, not one credential: the same person may legitimately
+ * reach this machine from several agents (a desktop assistant, a web connector,
+ * a chat bot). Binding ownership to a single id forced a choice — whichever
+ * client was not bound got `OWNER_REQUIRED` from every owner-only tool, so the
+ * same user had different capabilities depending on which client they spoke
+ * through.
+ *
+ * `OWNER_CLIENT_IDS` takes a comma-separated list. `OWNER_CLIENT_ID` (singular)
+ * is still read and merged in, so an existing `.env` keeps working unchanged and
+ * does not silently lose owner access on upgrade.
+ */
+export const OWNER_CLIENT_IDS: string[] = (() => {
+  const raw = [
+    process.env.OWNER_CLIENT_ID?.trim() ?? "",
+    ...(process.env.OWNER_CLIENT_IDS?.split(",") ?? []),
+  ]
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+  const ids = [...new Set(raw)];
+  if (ids.length === 0) return [];
+  if (!OWNER_USER_ID) {
+    throw new Error("OWNER_CLIENT_ID / OWNER_CLIENT_IDS requires OWNER_USER_ID");
+  }
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const invalid = ids.filter((id) => !uuidPattern.test(id));
+  if (invalid.length > 0) {
+    throw new Error(
+      `OWNER_CLIENT_ID / OWNER_CLIENT_IDS entries must be paired client UUIDs: ${invalid.join(", ")}`,
+    );
+  }
+  return ids;
+})();
+
+/** True when ANY owner id is configured. Kept for call sites that only gate. */
+export const OWNER_CLIENT_ID = OWNER_CLIENT_IDS[0] ?? "";
+
+/** True when `clientId` is one of the configured owners. */
+export function isOwnerClientId(clientId: string | null | undefined): boolean {
+  if (!clientId) return false;
+  return OWNER_CLIENT_IDS.includes(clientId.toLowerCase());
 }
 
 /**
