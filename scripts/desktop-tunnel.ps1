@@ -1,6 +1,13 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
-    [ValidateSet('Start', 'Stop', 'Status')][string]$Action = 'Start'
+    [ValidateSet('Start', 'Stop', 'Status')][string]$Action = 'Start',
+    # Kept because both desktop shortcuts pass it. The shortcuts open a console
+    # window that closes the instant the script exits, so without a pause a
+    # failure flashes past unread. Declaring it here is also what made the
+    # shortcuts work again: an undeclared switch makes PowerShell reject the
+    # whole invocation with NamedParameterNotFound, so every double-click failed
+    # before this script ran a single line.
+    [switch]$PauseOnError
 )
 
 # Wraps scripts/winmcp-daemon.mjs for the desktop shortcuts.
@@ -28,6 +35,7 @@ function Get-DaemonPid {
     return $daemonPid
 }
 
+try {
 switch ($Action) {
     'Status' {
         $daemonPid = Get-DaemonPid
@@ -85,4 +93,13 @@ switch ($Action) {
         }
         throw 'WinMCP did not become healthy within 60 seconds. See logs\daemon.log.'
     }
+}
+} catch {
+    # The shortcut runs in a console that closes as soon as the script exits, so
+    # a failure would otherwise vanish. Report it, then honour -PauseOnError.
+    [Console]::Error.WriteLine($_.Exception.Message)
+    if ($PauseOnError) {
+        [void](Read-Host 'Press Enter to close')
+    }
+    exit 1
 }
