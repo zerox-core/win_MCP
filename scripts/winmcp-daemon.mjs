@@ -169,6 +169,24 @@ const CHILDREN = [
     env: () => baseEnv(),
     ownership: /bridge-prod\.mjs/i,
   },
+  {
+    // The control panel. Supervised rather than launched ad hoc by the shortcut
+    // so that it survives a crashed worker and is always present at the same
+    // address after a restart: "double-click to start, then open the panel" only
+    // works if the panel is up whenever the server is.
+    //
+    // `optional: true` — a panel bug must never take the MCP server down, and
+    // health failures here only restart the panel itself.
+    name: 'panel',
+    label: 'control panel',
+    port: Number(process.env.PANEL_PORT || 3101),
+    required: existsSync(join(ROOT, 'panel', 'server.mjs')),
+    command: process.execPath,
+    args: ['panel/server.mjs'],
+    cwd: ROOT,
+    env: () => ({ ...baseEnv(), ...parseEnvFile(join(ROOT, '.env')) }),
+    ownership: /[\\/]panel[\\/]server\.mjs/i,
+  },
 ];
 
 // ---------------------------------------------------------------------------

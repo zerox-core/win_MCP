@@ -1,0 +1,70 @@
+/* Minimal functional styling. Visual design is a separate pass. */
+:root {
+  color-scheme: dark;
+  --bg: #16171a;
+  --card: #1f2023;
+  --line: #303136;
+  --ink: #e8e8ea;
+  --dim: #9a9aa2;
+  --ok: #4ade80;
+  --bad: #f87171;
+  --accent: #2563eb;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 14px/1.6 system-ui, "Segoe UI", sans-serif;
+}
+.topbar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--line);
+  position: sticky; top: 0; background: var(--bg); z-index: 1;
+}
+.topbar h1 { margin: 0; font-size: 16px; font-weight: 600; }
+.status { font-size: 12px; color: var(--dim); }
+.status.ok { color: var(--ok); }
+.status.error { color: var(--bad); }
+main { max-width: 900px; margin: 0 auto; padding: 24px; display: grid; gap: 16px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; }
+.card h2 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
+.hint { margin: 0 0 12px; font-size: 12px; color: var(--dim); }
+.capability, .service { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.capability:last-child, .service:last-child { border-bottom: 0; }
+.mark { width: 16px; flex: none; }
+.capability.on .mark, .service.on .mark { color: var(--ok); }
+.capability.off .mark, .service.off .mark { color: var(--bad); }
+.capability.off .area { color: var(--dim); }
+.area { min-width: 110px; font-weight: 500; }
+.detail { flex: 1; color: var(--dim); font-size: 13px; }
+.reason { width: 100%; font-size: 12px; color: var(--bad); padding-left: 26px; }
+.field-row { margin-bottom: 10px; }
+.field-row > label { display: block; font-size: 12px; color: var(--dim); margin-bottom: 4px; }
+.copy-row { display: flex; gap: 8px; align-items: center; }
+code {
+  flex: 1; padding: 7px 10px; background: #15161a; border: 1px solid var(--line);
+  border-radius: 6px; font-family: ui-monospace, Consolas, monospace; font-size: 12px;
+  overflow-x: auto; white-space: nowrap;
+}
+button {
+  padding: 7px 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: #2a2b30; color: var(--ink); font: inherit; font-size: 12px; cursor: pointer;
+}
+button:hover { background: #33343a; }
+button.primary { background: var(--accent); border-color: var(--accent); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+th { font-size: 11px; color: var(--dim); font-weight: 500; text-transform: uppercase; letter-spacing: 0.05em; }
+td code { background: none; border: 0; padding: 0; font-size: 12px; }
+fieldset { border: 0; border-top: 1px solid var(--line); margin: 0 0 12px; padding: 12px 0 0; }
+legend { font-size: 12px; color: var(--dim); padding: 0 6px 0 0; }
+.field { display: grid; grid-template-columns: 180px 1fr; gap: 4px 12px; align-items: center; margin-bottom: 10px; }
+.field input, .field select {
+  width: 100%; padding: 7px 10px; background: #15161a; border: 1px solid var(--line);
+  border-radius: 6px; color: var(--ink); font: inherit; font-size: 13px;
+}
+.field .help { grid-column: 2; font-size: 11px; color: var(--dim); }
+.actions { display: flex; gap: 10px; align-items: center; padding-top: 8px; border-top: 1px solid var(--line); }
+.actions .hint { margin: 0; }
