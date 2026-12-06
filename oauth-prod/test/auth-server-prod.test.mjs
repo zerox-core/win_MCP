@@ -236,8 +236,11 @@ test("authorize rejects wrong PIN by staying on the form with a visible error", 
   assert.equal(res.status, 200, "wrong PIN stays on the form, no redirect");
   assert.ok(!res.headers.get("location"));
   const html = await res.text();
-  assert.match(html, /Owner PIN incorrect/);
-  assert.match(html, /Authorize WinMCP access/);
+  assert.match(html, /<html lang="zh-CN">/);
+  assert.match(html, /role="alert">PIN 不正确，请重新输入。/);
+  assert.match(html, /aria-invalid="true"/);
+  assert.match(html, /授权 Gemini 访问 WinMCP/);
+  assert.match(html, /value="deny" formnovalidate/);
 });
 
 test("deny works without a PIN and redirects with access_denied", async () => {
@@ -286,7 +289,9 @@ test("browser authorize POST gets a confirmation page with a manual continue lin
   const { res, verifier } = await getCode({ acceptHtml: true, state: "s5" });
   assert.equal(res.status, 200, "HTML clients get the confirmation page, not a bare 302");
   const html = await res.text();
-  assert.match(html, /Continue back to Gemini/);
+  assert.match(html, /<html lang="zh-CN">/);
+  assert.match(html, /返回 Gemini/);
+  assert.match(html, /http-equiv="refresh" content="2;url=/);
   assert.match(html, new RegExp(REDIRECT_URI.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   assert.match(html, /code=/);
   // The code on the confirmation page must actually exchange.

@@ -31,36 +31,46 @@ import {
 import { runTool } from "./registry.js";
 import { toolError, toolJson } from "./results.js";
 
-export const workspaceContextInputSchema = z.discriminatedUnion("action", [
-  z
-    .object({
+const WORKSPACE_SELECTION_GUIDANCE =
+  'To choose a workspace, call workspace_context with {"action":"bootstrap"}. ' +
+  'If it returns multiple candidates, call it with {"action":"select","workspaceId":"<candidate ID>"}.';
+
+const workspacePathError: z.ZodErrorMap = (issue) =>
+  issue.code === "unrecognized_keys" && issue.keys.includes("path")
+    ? `Remove the path argument. ${WORKSPACE_SELECTION_GUIDANCE}`
+    : undefined;
+
+export const workspaceContextInputSchema = z.discriminatedUnion(
+  "action",
+  [
+    z.strictObject({
       action: z.literal("bootstrap"),
       workspaceId: z.string().min(1).max(64).optional(),
-    })
-    .strict(),
-  z
-    .object({
+    }, { error: workspacePathError }),
+    z.strictObject({
       action: z.literal("select"),
       workspaceId: z.string().min(1).max(64),
-    })
-    .strict(),
-  z
-    .object({
+    }, { error: workspacePathError }),
+    z.strictObject({
       action: z.literal("get"),
       contextId: z.string().uuid().optional(),
-    })
-    .strict(),
-  z
-    .object({
+    }, { error: workspacePathError }),
+    z.strictObject({
       action: z.literal("mark_instructions_read"),
       contextId: z.string().uuid(),
       files: z.array(z.string().min(1).max(512)).max(16),
-    })
-    .strict(),
-  z
-    .object({ action: z.literal("clear"), contextId: z.string().uuid() })
-    .strict(),
-]);
+    }, { error: workspacePathError }),
+    z.strictObject({
+      action: z.literal("clear"),
+      contextId: z.string().uuid(),
+    }, { error: workspacePathError }),
+  ],
+  {
+    error: (issue) => issue.code === "invalid_union"
+      ? `Supply a valid action. ${WORKSPACE_SELECTION_GUIDANCE}`
+      : undefined,
+  },
+);
 
 export type WorkspaceContextInput = z.infer<typeof workspaceContextInputSchema>;
 
@@ -321,7 +331,8 @@ export function registerWorkspaceContextTool(
     "workspace_context",
     {
       description:
-        "Select and resume an owner-scoped trusted workspace. `bootstrap` " +
+        "Select and resume an owner-scoped trusted workspace using a workspaceId. " +
+        "Use {\"action\":\"bootstrap\"} to get candidates before selecting. `bootstrap` " +
         "resolves a workspace ID or, without one, returns the single active " +
         "context or bounded root-free candidates. `select` explicitly selects. " +
         "`get` returns the caller's context and deterministic route. " +

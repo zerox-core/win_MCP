@@ -1,8 +1,19 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 
 export type DirectoryScopeKind = "file" | "directory";
+export const MANUAL_ARCHIVE_DIR = ".winmcp-archive";
+const SERVICE_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+
+export function isManualArchivePath(candidate: string): boolean {
+  return candidate.split(/[\\/]/).some(part => part.toLowerCase().replace(/[ .]+$/, "") === MANUAL_ARCHIVE_DIR);
+}
+
+export function overlapsServiceRoot(candidate: string): boolean {
+  return isInsideDirectory(candidate, SERVICE_ROOT) || isInsideDirectory(SERVICE_ROOT, candidate);
+}
 
 export interface CanonicalDirectoryRoot {
   logicalRoot: string;

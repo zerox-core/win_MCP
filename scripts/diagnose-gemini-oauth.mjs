@@ -10,26 +10,13 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { parseEnv } from "node:util";
 
-const ROOT = path.resolve(import.meta.dirname, "..");
-const RESOURCE = "https://mcp-oauth.zxc66.asia/mcp";
-const ISSUER = "https://mcp-oauth.zxc66.asia";
+const OAUTH_DIR = path.resolve(import.meta.dirname, "../oauth-prod");
 
-function readEnvFile(file) {
-  const out = {};
-  for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
-    const t = line.trim();
-    if (!t || t.startsWith("#")) continue;
-    const i = t.indexOf("=");
-    if (i <= 0) continue;
-    out[t.slice(0, i).trim()] = t.slice(i + 1).trim();
-  }
-  return out;
+function readEnvFile(name) {
+  return parseEnv(fs.readFileSync(path.join(OAUTH_DIR, name), "utf8"));
 }
-
-const asEnv = readEnvFile(path.join(ROOT, "oauth-prod", ".env.oauth-as-prod"));
-const CLIENT_ID = asEnv.AS_GEMINI_CLIENT_ID;
-const REDIRECT = asEnv.AS_GEMINI_REDIRECT_URI;
 
 const b64url = (buf) => Buffer.from(buf).toString("base64url");
 const sha256 = (s) => crypto.createHash("sha256").update(s).digest();
@@ -50,8 +37,31 @@ function bad(msg) {
 const results = [];
 
 async function main() {
+  const {
+    AS_ISSUER: ISSUER,
+    AS_RESOURCE_URL: RESOURCE,
+    AS_GEMINI_CLIENT_ID: CLIENT_ID,
+    AS_GEMINI_REDIRECT_URI: REDIRECT,
+  } = readEnvFile(".env.oauth-as-prod");
+  if (!ISSUER || !RESOURCE || !CLIENT_ID || !REDIRECT) {
+    throw new Error("请在 .env.oauth-as-prod 设置 ISSUER、RESOURCE_URL、Gemini Client ID 和回调 URI。");
+  }
+  const expectedIssuer = new URL(ISSUER);
+  if (expectedIssuer.protocol !== "https:" || RESOURCE !== `${ISSUER}/mcp`) {
+    throw new Error("AS_ISSUER 必须为 HTTPS，AS_RESOURCE_URL 必须是它的 /mcp 地址。");
+  }
+  const bridgePort = Number(readEnvFile(".env.oauth-bridge-prod").BRIDGE_PORT || 3020);
+  if (!Number.isInteger(bridgePort) || bridgePort < 1 || bridgePort > 65535) {
+    throw new Error("BRIDGE_PORT 无效。");
+  }
+  const bridgeUrl = `http://127.0.0.1:${bridgePort}/mcp`;
+
   step(1, "OAuth 元数据可达");
   const meta = await fetch(`${ISSUER}/.well-known/oauth-authorization-server`).then((r) => r.json());
+  if (meta.issuer !== ISSUER || meta.authorization_endpoint !== `${ISSUER}/authorize` ||
+      meta.token_endpoint !== `${ISSUER}/token`) {
+    throw new Error("OAuth 元数据中的 issuer 或端点与本机配置不一致。");
+  }
   ok(`issuer=${meta.issuer}`);
   ok(`authorize=${meta.authorization_endpoint}`);
   ok(`token=${meta.token_endpoint}`);
@@ -63,7 +73,7 @@ async function main() {
   results.push(["资源元数据", prm.resource === RESOURCE]);
 
   step(3, "bridge 拒绝无 token 的请求");
-  const noAuth = await fetch("http://127.0.0.1:3020/mcp", {
+  const noAuth = await fetch(bridgeUrl, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
@@ -92,7 +102,7 @@ async function main() {
   step(5, "获取授权页");
   const page = await fetch(authUrl, { redirect: "manual" });
   const html = await page.text();
-  if (page.status === 200 && html.includes("Authorize WinMCP")) {
+  if (page.status === 200 && html.includes('action="/authorize"') && html.includes('name="pin"')) {
     ok("返回授权确认页（需要 PIN）");
   } else if (page.status === 302) {
     const loc = page.headers.get("location") ?? "";
@@ -104,7 +114,6 @@ async function main() {
     results.push(["授权页", false]);
     return;
   }
-  if (!html.includes('name="pin"')) bad("授权页缺少 PIN 输入框");
   results.push(["授权页", true]);
 
   if (!PIN) {
@@ -172,7 +181,7 @@ async function main() {
   results.push(["换 token", true]);
 
   step(8, "用 token 调用 bridge");
-  const call = await fetch("http://127.0.0.1:3020/mcp", {
+  const call = await fetch(bridgeUrl, {
     method: "POST",
     headers: {
       "content-type": "application/json",

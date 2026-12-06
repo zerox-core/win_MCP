@@ -2,7 +2,7 @@
 /**
  * Production WinMCP OAuth resource server (bridge) for Gemini web.
  *
- * ZERO dependencies: only node:http, node:crypto.
+ * Uses Node built-ins and WinMCP's tool schema converter.
  *
  * Role: MCP resource server ONLY. It does not implement any tool itself.
  * Every request to POST /mcp must carry a valid OAuth Bearer token issued
@@ -11,15 +11,14 @@
  * against that AS over loopback, then proxies the JSON-RPC request body
  * as-is to the production WinMCP server (http://127.0.0.1:3000/mcp),
  * stripping the OAuth token and injecting the production client key plus
- * `x-aily-user: owner`, and returns the upstream response as-is —
- * including elicitation `inputRequired` payloads (directory approval etc.)
- * and Mcp-Session-Id headers.
+ * `x-aily-user: owner`. The bridge keeps signed approval state on the host
+ * so the local approval command can resume requests from Gemini.
  *
  * Adapted from the ping-only test bridge (oauth-bridge/bridge.mjs), whose
  * introspection-validation and discovery patterns are copied here. The test
  * bridge used the MCP SDK to serve a local `ping` tool; this production
- * bridge deliberately uses no SDK and no dependencies — it is a transparent
- * proxy, so the full production tool list (43 tools) is exposed unchanged.
+ * bridge uses no SDK. It exposes the full production tool list and flattens
+ * union input schemas for Gemini's model-facing tool definitions.
  *
  * Secrets come from the environment only. Never log Authorization headers,
  * tokens, or the upstream client key. /introspect is NOT served by this
@@ -30,6 +29,8 @@
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { toFlatParameters } from "../dist/bridge/schema.js";
+import { approvalKey, approvalResult, createLocalApprovals, readApproval } from "./local-approval.mjs";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -44,6 +45,7 @@ export const UPSTREAM_TIMEOUT_MS = 120_000; // 2 min (long tool calls)
 export const MAX_PENDING_INTROSPECTIONS = 8;
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "[::1]", "localhost"]);
+const APPROVAL_COMMAND = `node "${fileURLToPath(new URL("./approve.mjs", import.meta.url))}"`;
 
 // Headers forwarded from the Gemini request to the upstream (allowlist).
 const FORWARD_REQUEST_HEADERS = new Set([
@@ -177,6 +179,43 @@ function parseForwardedMethod(bodyStr) {
   } catch {
     return null;
   }
+}
+
+function flattenToolListPayload(payload) {
+  let message;
+  try {
+    message = JSON.parse(payload);
+  } catch {
+    return payload;
+  }
+  if (!Array.isArray(message?.result?.tools)) return payload;
+
+  let changed = false;
+  message.result.tools = message.result.tools.map((tool) => {
+    const schema = tool?.inputSchema;
+    const branches = schema?.oneOf ?? schema?.anyOf;
+    if (!Array.isArray(branches) || branches.length === 0) return tool;
+    changed = true;
+    return { ...tool, inputSchema: toFlatParameters(schema) };
+  });
+  return changed ? JSON.stringify(message) : payload;
+}
+
+function flattenToolListResponse(body, contentType) {
+  const type = contentType?.split(";", 1)[0].trim().toLowerCase();
+  if (type !== "application/json" && type !== "text/event-stream") return body;
+
+  const text = body.toString("utf8");
+  if (type === "application/json") return Buffer.from(flattenToolListPayload(text));
+
+  return Buffer.from(text.replace(
+    /(^|\r?\n)(data:[^\r\n]*(?:\r?\ndata:[^\r\n]*)*)/g,
+    (original, prefix, lines) => {
+      const payload = lines.split(/\r?\n/).map((line) => line.slice(5).replace(/^ /, "")).join("\n");
+      const rewritten = flattenToolListPayload(payload);
+      return rewritten === payload ? original : `${prefix}data: ${rewritten}`;
+    },
+  ));
 }
 
 function parseUpstreamUrl(value, name) {
@@ -331,6 +370,7 @@ export function createServer(settings) {
   };
 
   let pendingIntrospections = 0;
+  const localApprovals = createLocalApprovals({ localSecret: settings.localApprovalSecret });
 
   function sendJson(res, status, obj, extraHeaders = {}) {
     const body = JSON.stringify(obj);
@@ -415,6 +455,16 @@ export function createServer(settings) {
     if (settings.declareElicitation && body && body.length > 0) {
       forwardBody = withElicitationCapability(body);
     }
+    const forwarded = forwardBody && parseForwardedMethod(forwardBody);
+    const toolCall = forwarded?.method === "tools/call" && JSON.parse(forwardBody.toString("utf8"));
+    const callParams = toolCall?.params;
+    if (callParams && typeof callParams === "object" &&
+        (Object.hasOwn(callParams, "requestState") || Object.hasOwn(callParams, "inputResponses"))) {
+      return sendJson(res, 200, approvalResult(toolCall.id, "APPROVAL_REQUIRES_LOCAL_COMMAND", "请在本机终端使用 WinMCP 审批命令。"));
+    }
+    const approvalId = toolCall && forwardBody !== body
+      ? approvalKey(token, forwarded.name, toolCall.params?.arguments)
+      : null;
 
     const headers = { "Content-Type": "application/json" };
     for (const [name, value] of Object.entries(req.headers)) {
@@ -436,8 +486,7 @@ export function createServer(settings) {
     if (forwardBody !== body) {
       delete headers["Content-Length"];
       delete headers["content-length"];
-      const rewritten = parseForwardedMethod(forwardBody);
-      if (rewritten) {
+      if (forwarded) {
         // The body now speaks ELICITATION_PROTOCOL_VERSION, so every header that
         // encodes a protocol version must be replaced, not merely defaulted.
         //
@@ -449,42 +498,89 @@ export function createServer(settings) {
         // connector, observed 2026-12-06) always send their own version, so the
         // stale value survived the rewrite and every tools/call 400ed.
         headers["mcp-protocol-version"] = ELICITATION_PROTOCOL_VERSION;
-        if (headers["MCP-Protocol-Version"]) delete headers["MCP-Protocol-Version"];
-        if (!headers["mcp-method"]) headers["mcp-method"] = rewritten.method;
-        if (rewritten.name && !headers["mcp-name"]) headers["mcp-name"] = rewritten.name;
+        headers["mcp-method"] = forwarded.method;
+        if (forwarded.name) headers["mcp-name"] = forwarded.name;
+        else delete headers["mcp-name"];
       }
     }
     // Strip the OAuth token; inject the production client credential.
     headers.Authorization = `Bearer ${settings.upstreamClientKey}`;
     headers["x-aily-user"] = settings.upstreamUser;
+    const method = req.method;
 
-    let upstream;
-    try {
-      upstream = await fetch(settings.upstreamUrl, {
-        method: req.method,
+    async function forward(upstreamRequest) {
+      const response = await fetch(settings.upstreamUrl, {
+        method,
         headers,
-        body: forwardBody && forwardBody.length > 0 ? forwardBody : undefined,
+        body: upstreamRequest?.length ? upstreamRequest : undefined,
         redirect: "error",
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });
+      return { response, body: Buffer.from(await response.arrayBuffer()) };
+    }
+
+    function sendApprovalStatus(entry) {
+      if (entry.status === "completed") {
+        return sendJson(res, 200, { jsonrpc: "2.0", id: toolCall.id, ...entry.outcome });
+      }
+      if (entry.status === "running") {
+        return sendJson(res, 200, approvalResult(toolCall.id, "APPROVAL_RUNNING", "已批准，WinMCP 正在本机执行原请求。"));
+      }
+      const prompt = approvalResult(toolCall.id, "APPROVAL_REQUIRED",
+        `请用户在本机 PowerShell 执行 ${APPROVAL_COMMAND} ${entry.id}。终端选择后会直接执行原请求。`);
+      prompt.result.structuredContent.approval = {
+        id: entry.id, tool: entry.tool, choices: entry.choices, expiresAt: entry.expiresAt,
+      };
+      return sendJson(res, 200, prompt);
+    }
+
+    const pending = approvalId && localApprovals.get(approvalId);
+    if (pending) return sendApprovalStatus(pending);
+    let upstream;
+    try {
+      upstream = await forward(forwardBody);
     } catch {
       return sendJson(res, 502, { error: "upstream_unavailable" });
     }
-
+    const contentType = upstream.response.headers.get("content-type");
+    if (approvalId && upstream.response.ok && contentType?.startsWith("application/json")) {
+      let result;
+      try { result = JSON.parse(upstream.body.toString("utf8")).result; } catch { /* pass through */ }
+      const approval = readApproval(result);
+      if (approval) {
+        const entry = localApprovals.add(approvalId, forwarded.name, approval, async continuation => {
+          if (checkToken(await introspect(settings, token), settings) !== 200) {
+            return { result: approvalResult(null, "APPROVAL_AUTH_EXPIRED", "Gemini 的授权已失效，请重新发起工具请求。").result };
+          }
+          const resumed = await forward(Buffer.from(JSON.stringify({
+            ...toolCall, params: { ...toolCall.params, ...continuation },
+          })));
+          const { result, error } = JSON.parse(resumed.body.toString("utf8"));
+          if (result) return { result };
+          if (error?.code !== undefined) return { error };
+          return { result: approvalResult(null, "APPROVAL_EXECUTION_FAILED", "WinMCP 无法继续已批准的请求。").result };
+        });
+        return entry
+          ? sendApprovalStatus(entry)
+          : sendJson(res, 200, approvalResult(toolCall.id, "APPROVAL_UNAVAILABLE", "暂时无法发起更多审批，请稍后重试。"));
+      }
+    }
     const outHeaders = {};
-    for (const [name, value] of upstream.headers) {
+    for (const [name, value] of upstream.response.headers) {
       if (FORWARD_RESPONSE_HEADERS.has(name.toLowerCase())) outHeaders[name] = value;
     }
-    // Upstream JSON-RPC responses carry the session id; pass it through.
-    const upstreamBody = Buffer.from(await upstream.arrayBuffer());
-    res.writeHead(upstream.status, outHeaders);
-    res.end(upstreamBody);
+    const responseBody = upstream.response.ok && forwarded?.method === "tools/list"
+      ? flattenToolListResponse(upstream.body, contentType)
+      : upstream.body;
+    res.writeHead(upstream.response.status, outHeaders);
+    return res.end(responseBody);
   }
 
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
       const p = url.pathname;
+      if (await localApprovals.handle(req, res, p, sendJson, readBody)) return;
       if (req.method === "GET" && (p === META_PATH || p === `${META_PATH}/mcp`)) {
         return sendJson(res, 200, metadata);
       }
