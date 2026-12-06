@@ -9,7 +9,7 @@ import test from "node:test";
 const projectDir = path.resolve(import.meta.dirname, "..");
 const expected = [
   "ping", "read_file", "write_file", "edit_file", "create_directory",
-  "list_directory", "move_file", "search_files", "get_file_info",
+  "list_directory", "move_file", "search_files", "get_file_info", "file_archive",
   "list_allowed_directories", "auth", "execute_command", "search_content",  "git_status", "git_diff", "git_workflow", "java_development", "compare_files", "apply_patch", "web_fetch", "manage_binary_artifact", "manage_text_transfer",
   "todo_write", "todo_read", "ask_user",
   "get_development_task", "list_development_tasks", "read_development_task_logs", "cancel_development_task",
@@ -112,7 +112,7 @@ test("production MCP advertises exactly the expected tool inventory", async () =
     const reads = payload.result.tools.filter(t => t.annotations?.readOnlyHint).map(t => t.name);
     assert.deepEqual(reads.sort(), ["read_file","list_directory","search_files","get_file_info","list_allowed_directories","git_status","git_diff","search_content","compare_files","list_local_workspaces"].sort());
     const mutating = payload.result.tools.filter(t => !t.annotations?.readOnlyHint).map(t => t.name);
-    for (const name of ["write_file", "edit_file", "create_directory", "move_file", "apply_patch", "execute_command", "run_local_workflow", "local_dev_server", "manage_clients"]) {
+    for (const name of ["write_file", "edit_file", "create_directory", "move_file", "file_archive", "apply_patch", "execute_command", "run_local_workflow", "local_dev_server", "manage_clients"]) {
       assert.ok(mutating.includes(name), `${name} must never advertise readOnlyHint`);
     }
     assert.match(instructions, /one registered recipe/);
