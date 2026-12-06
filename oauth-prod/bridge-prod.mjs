@@ -438,9 +438,18 @@ export function createServer(settings) {
       delete headers["content-length"];
       const rewritten = parseForwardedMethod(forwardBody);
       if (rewritten) {
-        if (!headers["mcp-protocol-version"]) {
-          headers["mcp-protocol-version"] = ELICITATION_PROTOCOL_VERSION;
-        }
+        // The body now speaks ELICITATION_PROTOCOL_VERSION, so every header that
+        // encodes a protocol version must be replaced, not merely defaulted.
+        //
+        // The upstream server validates that headers and body agree and answers
+        // `400 Bad Request: the request headers and body disagree: the body
+        // envelope names protocol version 2026-07-28 ...` otherwise. An earlier
+        // version of this block only set the header when the client had not sent
+        // one, which is exactly the case that fails: real clients (Gemini's
+        // connector, observed 2026-12-06) always send their own version, so the
+        // stale value survived the rewrite and every tools/call 400ed.
+        headers["mcp-protocol-version"] = ELICITATION_PROTOCOL_VERSION;
+        if (headers["MCP-Protocol-Version"]) delete headers["MCP-Protocol-Version"];
         if (!headers["mcp-method"]) headers["mcp-method"] = rewritten.method;
         if (rewritten.name && !headers["mcp-name"]) headers["mcp-name"] = rewritten.name;
       }
