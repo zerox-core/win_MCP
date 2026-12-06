@@ -23,6 +23,7 @@ import {
   AUTH_EMAIL_HEADER,
   AUTH_USER_HEADER,
   AUTH_USER_QUERY_PARAM,
+  GEMINI_ALL_DRIVES_CLIENT_ID,
   isOwnerClientId,
   OWNER_USER_ID,
 } from "../config.js";
@@ -119,6 +120,11 @@ export function getRequestUserId(): string | null {
  */
 export function getRequestClientId(): string | null {
   return storage.getStore()?.clientId ?? null;
+}
+
+export function isGeminiDriveClient(userId = getRequestUserId()): boolean {
+  return Boolean(GEMINI_ALL_DRIVES_CLIENT_ID && userId === OWNER_USER_ID &&
+    getRequestClientId()?.toLowerCase() === GEMINI_ALL_DRIVES_CLIENT_ID);
 }
 
 export function getRequestEmail(): string | null {

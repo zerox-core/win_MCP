@@ -63,6 +63,7 @@ export async function startMcpFixture({
   brokerKeyPath,
   allowedRoots,
   bindOwner = Boolean(ownerUserId),
+  geminiAllDrives = false,
 }) {
   const port = await freePort();
   const output = [];
@@ -81,6 +82,7 @@ export async function startMcpFixture({
       ALLOWED_DIRS: allowedDirs,
       OWNER_USER_ID: ownerUserId,
       OWNER_CLIENT_ID: bindOwner ? primary.client.id : "",
+      GEMINI_ALL_DRIVES_CLIENT_ID: geminiAllDrives ? primary.client.id : "",
       OWNER_DEFAULT_DIRS: ownerDefaultDirs,
       DIRECTORY_APPROVAL_FALLBACK: directoryApprovalFallback,
       APPROVAL_DATA_DIR: approvalDataDir,

@@ -464,18 +464,89 @@ export function createServer(settings) {
     res.end();
   }
 
+  function authorizationPage(title, content, head = "") {
+    return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+${head}
+<title>${title} | WinMCP</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f7f8fa; --surface: #fff; --line: #e4e7ec;
+    --text: #1a1d21; --muted: #535d6b; --blue: #2457d5; --blue-hover: #1948bf;
+    --error: #a3242d; --success: #14643d;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; padding: 32px 16px;
+    display: grid; grid-template-columns: minmax(0, 1fr); place-items: center;
+    background: var(--page); color: var(--text);
+    font: 15px/1.65 Inter, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  }
+  main {
+    width: min(100%, 448px); padding: 32px; border: 1px solid var(--line);
+    border-radius: 12px; background: var(--surface);
+    box-shadow: 0 1px 2px rgb(16 24 40 / 4%), 0 12px 32px rgb(16 24 40 / 7%);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; font-weight: 700; }
+  .brand::before { content: ""; width: 4px; height: 18px; border-radius: 2px; background: var(--blue); }
+  h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.35; text-wrap: balance; }
+  p { margin: 0; }
+  .lead, .hint { color: var(--muted); }
+  .scope { margin: 20px 0 24px; padding: 12px 14px; border-inline-start: 2px solid #9cb7fa; background: #eef3fe; }
+  .scope dt { margin-bottom: 3px; font-weight: 650; }
+  .scope dd { margin: 0; color: var(--muted); }
+  label { display: block; margin-bottom: 6px; font-weight: 650; }
+  input[type=password] {
+    width: 100%; min-height: 48px; padding: 10px 12px; border: 1px solid #aeb7c5;
+    border-radius: 6px; background: var(--surface); color: var(--text); font: inherit;
+  }
+  input[aria-invalid=true] { border-color: var(--error); }
+  .hint, .error { margin-top: 6px; font-size: 14px; }
+  .error { color: var(--error); }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+  .button {
+    min-height: 44px; min-width: 88px; padding: 8px 16px; border: 1px solid transparent;
+    border-radius: 6px; display: inline-flex; align-items: center; justify-content: center;
+    font: inherit; font-weight: 650; text-decoration: none; cursor: pointer;
+  }
+  .primary { background: var(--blue); color: #fff; }
+  .primary:hover { background: var(--blue-hover); }
+  .secondary { background: var(--surface); border-color: #aeb7c5; color: var(--text); }
+  .secondary:hover { background: var(--page); }
+  :focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+  .success { color: var(--success); }
+  @media (max-width: 400px) { main { padding: 24px; } .actions > .button { flex: 1; } }
+</style>
+</head>
+<body>
+<main aria-labelledby="page-title">
+<p class="brand">WinMCP</p>
+${content}
+</main>
+</body>
+</html>`;
+  }
+
   function loginPage(p, errorMessage) {
     const hidden = (name, value) =>
       `<input type="hidden" name="${name}" value="${escapeHtml(value ?? "")}">`;
     const err = errorMessage
-      ? `<p role="alert" style="color:#b00020">${escapeHtml(errorMessage)}</p>`
+      ? `<p class="error" id="pin-error" role="alert">${escapeHtml(errorMessage)}</p>`
       : "";
-    return `<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>WinMCP — Authorize</title></head>
-<body>
-<h1>Authorize WinMCP access</h1>
-<p>Gemini is requesting access to the production WinMCP resource with scope <code>${escapeHtml(SCOPE)}</code>. Only the owner may approve. This grants access to all production tools, including file and command tools.</p>
-${err}
+    const pinAccessibility = errorMessage
+      ? 'aria-describedby="pin-hint pin-error" aria-invalid="true"'
+      : 'aria-describedby="pin-hint"';
+    return authorizationPage("授权 Gemini", `
+<h1 id="page-title">授权 Gemini 访问 WinMCP</h1>
+<p class="lead">Gemini 正在申请连接此 WinMCP 实例。</p>
+<dl class="scope">
+<dt>授权范围</dt>
+<dd>全部生产工具，包括文件访问和命令执行。</dd>
+</dl>
 <form method="post" action="/authorize">
 ${hidden("response_type", p.responseType)}
 ${hidden("client_id", p.clientId)}
@@ -485,22 +556,24 @@ ${hidden("state", p.state)}
 ${hidden("code_challenge", p.codeChallenge)}
 ${hidden("code_challenge_method", p.codeChallengeMethod)}
 ${hidden("resource", p.resource)}
-<label>Owner PIN: <input type="password" name="pin" autocomplete="off" required></label><br>
-<button type="submit" name="consent" value="approve">Approve</button>
-<button type="submit" name="consent" value="deny">Deny</button>
-</form>
-</body></html>`;
+<label for="pin">WinMCP PIN</label>
+<input id="pin" type="password" name="pin" autocomplete="off" required ${pinAccessibility}>
+${err}
+<p id="pin-hint" class="hint">仅 WinMCP 所有者可以批准此请求。</p>
+<div class="actions">
+<button class="button primary" type="submit" name="consent" value="approve">允许授权</button>
+<button class="button secondary" type="submit" name="consent" value="deny" formnovalidate>拒绝</button>
+</div>
+</form>`);
   }
 
   function confirmationPage(redirectUrl) {
     const safe = escapeHtml(redirectUrl);
-    return `<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="2;url=${safe}"><title>WinMCP — Authorized</title></head>
-<body>
-<h1>Authorized.</h1>
-<p>Continuing back to Gemini automatically. If nothing happens, use the link below.</p>
-<p><a href="${safe}">Continue back to Gemini</a></p>
-</body></html>`;
+    return authorizationPage("授权成功", `
+<h1 class="success" id="page-title">授权成功</h1>
+<p class="lead">正在返回 Gemini。若页面没有自动跳转，请点击下方按钮。</p>
+<div class="actions"><a class="button primary" href="${safe}">返回 Gemini</a></div>`,
+      `<meta http-equiv="refresh" content="2;url=${safe}">`);
   }
 
   async function handleAuthorizeGet(req, res, url) {
@@ -559,7 +632,7 @@ ${hidden("resource", p.resource)}
       auditAuthorize("wrong_pin", p.redirectUri);
       // Stay on the form with a visible error instead of redirecting away:
       // a redirect on a wrong PIN looks like a dead page to the user.
-      return sendHtml(res, 200, loginPage(p, "Owner PIN incorrect. Try again."));
+      return sendHtml(res, 200, loginPage(p, "PIN 不正确，请重新输入。"));
     }
     if (consent !== "approve") {
       pinSucceeded(ip);

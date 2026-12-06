@@ -13,6 +13,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { productionToolCount } from "./support/toolInventory.mjs";
 
 const projectDir = path.resolve(import.meta.dirname, "..");
 
@@ -97,7 +98,7 @@ test("bridge drives a real server: pairs, reads a file, reports back", async () 
       }),
     });
     const tools = await mcp.listTools();
-    assert.equal(tools.length, 43, "bridge must see the whole inventory");
+    assert.equal(tools.length, productionToolCount(), "bridge must see the whole inventory");
 
     const write = await mcp.callTool("write_file", {
       path: path.join(workspace, "hello.txt"),

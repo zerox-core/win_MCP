@@ -8,6 +8,7 @@ import {
 } from "./directoryGrantStore.js";
 import {
   isInsideDirectory,
+  isManualArchivePath,
   resolveThroughExistingAncestor,
   type CanonicalDirectoryRoot,
 } from "./directoryRoots.js";
@@ -54,7 +55,7 @@ function inspect(
     ? path.resolve(inputPath)
     : path.resolve(effective[0]?.logicalRoot ?? process.cwd(), inputPath);
 
-  if (isInternalApprovalPath(logicalPath)) {
+  if (isInternalApprovalPath(logicalPath) || isManualArchivePath(logicalPath)) {
     return {
       status: "denied",
       code: "SENSITIVE_PATH",
@@ -72,7 +73,7 @@ function inspect(
       message: `Path "${inputPath}" could not be safely resolved.`,
     };
   }
-  if (isInternalApprovalPath(physicalPath)) {
+  if (isInternalApprovalPath(physicalPath) || isManualArchivePath(physicalPath)) {
     return {
       status: "denied",
       code: "SENSITIVE_PATH",

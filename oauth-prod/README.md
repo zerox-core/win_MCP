@@ -1,8 +1,8 @@
 # WinMCP production OAuth bridge + authorization server
 
-Gemini web → **all 43 production WinMCP tools** via standard OAuth 2.1.
-**Zero dependencies** — only Node.js stdlib (`node:http`, `node:crypto`,
-`node:fs`, Node.js 22+). Two separate processes on the Windows machine:
+Gemini web → **all 44 production WinMCP tools** via standard OAuth 2.1.
+Use Node.js 22+ and build WinMCP before starting the bridge. The two OAuth
+processes run separately on the Windows machine:
 
 | Process | File | Listens on | Role |
 |---|---|---|---|
@@ -24,7 +24,15 @@ not modified: the bridge forwards to the existing production endpoint
 > Keep the scope small only by not associating; there is no per-tool scope
 > in this build.
 
-## Fixed integration values
+## Configure your installation
+
+Complete [WinMCP installation and pairing](../README.md#10-分钟个人接入) first.
+Pair a dedicated client for the bridge. To give it owner tools, include the
+pairing response's `client.id` in the root `.env` owner binding and set
+`BRIDGE_UPSTREAM_USER` to the same value as `OWNER_USER_ID`.
+
+Replace `mcp-oauth.example.com` throughout with your own public HTTPS hostname.
+Set the issuer and resource explicitly in both environment files.
 
 | Item | Value |
 |---|---|
@@ -40,17 +48,18 @@ not modified: the bridge forwards to the existing production endpoint
 
 ## Environment variables
 
-Create the two files next to the scripts (see `.env.example` for the
-template with empty values). **Never commit them** — they hold the owner
-PIN, the JWT secret, the introspection secret and the production client key.
+Create the two files below in `oauth-prod/` using the environment-variable
+tables. Generate a fresh PIN, JWT signing secret and introspection credential
+for each deployment. These files and the upstream client key belong on the
+machine running WinMCP.
 
 ### Authorization server (`.env.oauth-as-prod`)
 
 | Variable | Required | Description |
 |---|---|---|
 | `AS_PORT` | no (default `3012`) | Loopback listen port (`0` = ephemeral, tests only) |
-| `AS_ISSUER` | no (default `https://mcp-oauth.example.com`) | Absolute HTTPS URL, no trailing slash |
-| `AS_RESOURCE_URL` | no (default `https://mcp-oauth.example.com/mcp`) | Must be HTTPS and end in `/mcp` |
+| `AS_ISSUER` | set for your deployment | Your absolute HTTPS URL, no trailing slash |
+| `AS_RESOURCE_URL` | set for your deployment | Your issuer URL with `/mcp` appended |
 | `AS_OWNER_PIN` | **yes**, min 8 chars | Owner PIN checked at `/authorize` (constant-time compare) |
 | `AS_JWT_SECRET` | **yes**, min 32 chars | HS256 signing key. Env only, never in files |
 | `AS_DATA_DIR` | no (default `./data`) | File-backed JSON store (`clients.json`, `codes.json`, `tokens.json`, `authorize.log`) |
@@ -64,18 +73,21 @@ PIN, the JWT secret, the introspection secret and the production client key.
 
 | Variable | Required | Description |
 |---|---|---|
-| `BRIDGE_RESOURCE_URL` | no (default `https://mcp-oauth.example.com/mcp`) | Must end in `/mcp` |
+| `BRIDGE_RESOURCE_URL` | set for your deployment | Must equal `AS_RESOURCE_URL` |
 | `BRIDGE_PORT` | no (default `3020`) | Loopback listen port (`0` = ephemeral, tests only) |
 | `BRIDGE_ISSUER` | **yes** | Must equal `AS_ISSUER` exactly |
 | `BRIDGE_INTROSPECTION_URL` | no (default `http://127.0.0.1:3012/introspect`) | Loopback only; external introspection must be HTTPS |
 | `BRIDGE_UPSTREAM_URL` | no (default `http://127.0.0.1:3000/mcp`) | Production WinMCP MCP endpoint |
 | `BRIDGE_UPSTREAM_CLIENT_KEY` | **yes** | Production WinMCP client key (the credential the bridge forwards with) |
+| `BRIDGE_UPSTREAM_USER` | for owner access | Must equal WinMCP's `OWNER_USER_ID` for owner tools |
 | `BRIDGE_INTROSPECTION_CLIENT_ID` | **yes** | Must match `AS_INTROSPECTION_CLIENT_ID` |
 | `BRIDGE_INTROSPECTION_CLIENT_SECRET` | **yes** | Must match `AS_INTROSPECTION_CLIENT_SECRET` |
 | `BRIDGE_GEMINI_CLIENT_ID` | **yes** | Must match `AS_GEMINI_CLIENT_ID` |
 | `BRIDGE_ALLOWED_SUBJECT` | **yes** | Must match `AS_ALLOWED_SUBJECT` |
 
 ## Start
+
+Build WinMCP from the repository root with `npm run build` before starting or testing the bridge. The bridge uses the compiled tool schema converter. Run both commands below from `oauth-prod/` in separate terminals.
 
 ```powershell
 # Terminal 1 — authorization server
@@ -97,9 +109,8 @@ advertised in discovery metadata. Register once, manually:
 
 1. In Gemini web, open the custom MCP dialog and enter the production
    resource URL first: `https://mcp-oauth.example.com/mcp`.
-2. Click **"复制重定向 URI"** and copy the complete value. It is a **new**
-   URI, different from the test entry's `...-792ee1df54e8aee691ea9fdb` —
-   Gemini generates one per custom app. It will look like
+2. Click **"复制重定向 URI"** and copy the complete value. Gemini generates a
+   redirect URI per custom app. It will look like
    `https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-<new hash>`.
 3. Set `AS_GEMINI_REDIRECT_URI` to that exact value (no wildcards), and
    generate a fresh UUID for `AS_GEMINI_CLIENT_ID` (and the same value for
@@ -110,9 +121,8 @@ advertised in discovery metadata. Register once, manually:
 
 ## Tunnel routing
 
-Public host `mcp-oauth.example.com` (Cloudflare Tunnel on the Windows
-machine). Production `mcp.example.com` routing stays untouched, and the
-test host `mcp-test.example.com` stays untouched.
+Configure the following routes on your public HTTPS host, for example with
+Cloudflare Tunnel on the Windows machine.
 
 | Public path | Target |
 |---|---|
@@ -166,17 +176,35 @@ of: `active: true`, `iss` == `BRIDGE_ISSUER` exactly, `sub` ==
 
 On forward, the bridge **strips** the OAuth Bearer token and injects
 `Authorization: Bearer <BRIDGE_UPSTREAM_CLIENT_KEY>` plus
-`x-aily-user: owner`. The upstream response (status, body, `Mcp-Session-Id`)
-is returned as-is, including elicitation `inputRequired` payloads
-(directory approval, command confirmation) — those are answered by the
-user in Gemini, not by the bridge.
+`x-aily-user: <BRIDGE_UPSTREAM_USER>`. The upstream response (status, body, `Mcp-Session-Id`)
+is returned as-is for ordinary tool results. On Gemini's older protocol, the
+bridge retains directory and operation approval responses and supplies a
+standard tool result while the approval is pending.
+
+### Gemini approvals from PowerShell
+
+Run the command returned by WinMCP to review the pending operation and select
+a decision. From the repository root, use `node oauth-prod/approve.mjs` to list
+pending requests or `node oauth-prod/approve.mjs <id> once` to approve just once.
+Available decisions depend on the operation. The command completes the original
+operation and prints its result. The same Gemini account can retrieve the
+result by calling the original tool with the same arguments within two minutes.
+The command uses WinMCP's existing loopback admin secret.
+
+With `GEMINI_ALL_DRIVES_CLIENT_ID` set to the paired Gemini owner client in
+the root `.env`, WinMCP includes mounted Windows drive roots at startup.
+Leave it blank to use the standard directory and approval policies.
+Use `file_archive` with `action: archive` and exact paths to stage deletions.
+Use its returned `archiveId` with `inspect`, `restore` or `purge`.
+Manual archives have no timed cleanup. On this Gemini connection, operation
+checks are conversational. The instructions ask Gemini to re-read current
+targets and wait for an explicit chat reply before sending a destructive call.
 
 ## Acceptance checklist
 
 1. `curl https://mcp-oauth.example.com/mcp` with no token → `401` with `WWW-Authenticate` pointing at the protected-resource metadata.
 2. Discovery at `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server` is correct (issuer, resource, `mcp:full`).
-3. Gemini web completes authorization-code + PKCE association (new production client ID + new redirect URI); the tool list shows the production tools (43, including `ping`, `read_file`, `execute_command`).
-4. `ping` returns `pong` through the bridge; a read-only `list_directory` / `read_file` works through Gemini.
+3. Gemini web completes OAuth association and discovers the 44 tools, including `file_archive`.
+4. `ping` returns `pong` through the bridge. With a trusted workspace configured, `workspace_context` accepts `{"action":"bootstrap","workspaceId":"<your-workspace-id>"}` and selects it.
 5. After the access token naturally expires, Gemini refreshes without re-login.
 6. After disconnecting in Gemini, the old access token **and** the old refresh token are both unusable (`/introspect` → `{"active": false}`); the bridge returns `401`.
-7. Production `https://mcp.example.com/mcp` and the test entry are unaffected (health still 200, test entry still behaves as before).

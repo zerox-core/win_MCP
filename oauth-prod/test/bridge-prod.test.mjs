@@ -9,6 +9,31 @@ const RESOURCE = "https://mcp-oauth.example.com/mcp";
 const GEMINI_CLIENT_ID = "gemini-prod-test-client";
 const SUBJECT = "owner";
 const UPSTREAM_KEY = "stub-upstream-client-key";
+const LOCAL_SECRET = "stub-local-admin-secret-for-command-approvals";
+const workspaceTool = {
+  name: "workspace_context",
+  inputSchema: {
+    type: "object",
+    oneOf: [
+      {
+        type: "object",
+        properties: {
+          action: { type: "string", const: "bootstrap" },
+          workspaceId: { type: "string" },
+        },
+        required: ["action"],
+      },
+      {
+        type: "object",
+        properties: {
+          action: { type: "string", const: "clear" },
+          contextId: { type: "string", format: "uuid" },
+        },
+        required: ["action", "contextId"],
+      },
+    ],
+  },
+};
 
 let introspectBase;
 let upstreamBase;
@@ -37,7 +62,7 @@ function startStubIntrospection() {
         const token = new URLSearchParams(body).get("token");
         const now = Math.floor(Date.now() / 1000);
         const claims =
-          token === "good-token"
+          token === "good-token" && introspectMode !== "inactive"
             ? {
                 active: true, iss: ISSUER, sub: SUBJECT, client_id: GEMINI_CLIENT_ID,
                 aud: RESOURCE, exp: now + 900, scope: "mcp:full", token_type: "Bearer",
@@ -92,17 +117,41 @@ function startStubUpstream() {
               { name: "ping", description: "pong", inputSchema: { type: "object" } },
               { name: "read_file", description: "read a file", inputSchema: { type: "object" } },
               { name: "execute_command", description: "run a command", inputSchema: { type: "object" } },
+              workspaceTool,
             ],
           };
         } else if (method === "tools/call") {
-          result = { content: [{ type: "text", text: `stubbed:${parsed?.params?.name ?? "?"}` }] };
+          const { name, requestState, inputResponses } = parsed.params;
+          if (name === "approval_test" && !requestState) {
+            result = {
+              resultType: "input_required",
+              requestState: "private-signed-state",
+              inputRequests: {
+                directory_approval: {
+                  method: "elicitation/create",
+                  params: {
+                    message: "Directory 1: E:\\",
+                    requestedSchema: { properties: { decision: { enum: ["allow_once", "deny"] } } },
+                  },
+                },
+              },
+            };
+          } else {
+            const text = name === "approval_test" ? inputResponses?.directory_approval?.content?.decision : `stubbed:${name ?? "?"}`;
+            result = { content: [{ type: "text", text }] };
+          }
         } else {
           result = { echoed: true };
         }
         const headers = { "Content-Type": "application/json" };
         if (method === "initialize") headers["Mcp-Session-Id"] = "stub-session-123";
+        const payload = JSON.stringify({ jsonrpc: "2.0", id, result });
+        if (method === "tools/list" && req.headers.accept === "text/event-stream") {
+          res.writeHead(200, { "Content-Type": "text/event-stream" });
+          return res.end(`event: message\r\nid: page-1\r\ndata: ${payload}\r\n\r\n`);
+        }
         res.writeHead(200, headers);
-        res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+        res.end(payload);
       });
     });
     upstreamServer.listen(0, "127.0.0.1", () => {
@@ -127,7 +176,7 @@ test.before(async () => {
     BRIDGE_GEMINI_CLIENT_ID: GEMINI_CLIENT_ID,
     BRIDGE_ALLOWED_SUBJECT: SUBJECT,
   });
-  bridgeServer = createServer(settings);
+  bridgeServer = createServer({ ...settings, localApprovalSecret: () => LOCAL_SECRET });
   await new Promise((resolve) => bridgeServer.listen(0, "127.0.0.1", resolve));
   bridgeBase = `http://127.0.0.1:${bridgeServer.address().port}`;
 });
@@ -143,8 +192,8 @@ test.beforeEach(() => {
   lastUpstreamRequest = null;
 });
 
-async function postMcp(body, token) {
-  const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
+async function postMcp(body, token, extraHeaders = {}) {
+  const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...extraHeaders };
   if (token !== undefined) headers.Authorization = `Bearer ${token}`;
   return fetch(`${bridgeBase}/mcp`, {
     method: "POST",
@@ -152,6 +201,71 @@ async function postMcp(body, token) {
     body: JSON.stringify(body),
   });
 }
+
+function postLocalApproval(body, headers = {}) {
+  return fetch(`${bridgeBase}/_winmcp/local-approval`, {
+    method: "POST",
+    headers: { "x-winmcp-local-admin": LOCAL_SECRET, "Content-Type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+}
+
+test("local command executes a signed operation once and its result can be read without executing again", async () => {
+  const name = "approval_test";
+  const params = { name, arguments: { path: "E:\\", limit: 1 } };
+  const call = { jsonrpc: "2.0", method: "tools/call", id: 142, params };
+  const initial = await postMcp(call, "good-token");
+  const result = (await initial.json()).result;
+  assert.equal(result.structuredContent.code, "APPROVAL_REQUIRED");
+  assert.doesNotMatch(JSON.stringify(result), /private-signed-state|inputRequests/);
+  assert.match(result.content[0].text, /approve\.mjs/);
+  assert.equal((await postLocalApproval({ action: "pending" }, { Origin: "https://gemini.google.com" })).status, 404);
+  assert.equal((await postLocalApproval({ action: "pending" }, { "x-winmcp-local-admin": "", Authorization: "Bearer good-token" })).status, 401);
+  assert.equal((await fetch(`${bridgeBase}/_winmcp/browser-approval`, { method: "POST" })).status, 404);
+
+  const { approvals: [approval] } = await (await postLocalApproval({ action: "pending" })).json();
+  assert.deepEqual(approval.choices, ["allow_once", "deny"]);
+  assert.equal(approval.tool, name);
+  assert.equal(approval.requestState, undefined);
+  assert.equal(approval.id, result.structuredContent.approval.id);
+  const decision = { action: "decide", id: approval.id };
+  assert.equal((await postLocalApproval({ ...decision, decision: "allow_permanent" })).status, 409);
+  const forged = await postMcp({ ...call, params: { ...params, requestState: "private-signed-state" } }, "good-token");
+  assert.equal((await forged.json()).result.structuredContent.code, "APPROVAL_REQUIRES_LOCAL_COMMAND");
+  const execution = await postLocalApproval({ ...decision, decision: "allow_once" });
+  assert.equal((await execution.json()).result.content[0].text, "allow_once");
+  assert.equal((await postLocalApproval({ ...decision, decision: "allow_once" })).status, 409);
+  const executed = lastUpstreamRequest;
+  const resumed = await postMcp({ ...call, id: 149, params: { name, arguments: { limit: 1, path: "E:\\" } } }, "good-token");
+  assert.equal(lastUpstreamRequest, executed);
+  const reply = await resumed.json();
+  assert.equal(reply.id, 149);
+  assert.equal(reply.result.content[0].text, "allow_once");
+  assert.deepEqual((await (await postLocalApproval({ action: "pending" })).json()).approvals, []);
+});
+
+test("local rejection keeps the original operation from executing", async () => {
+  const call = { jsonrpc: "2.0", method: "tools/call", id: 143, params: { name: "approval_test", arguments: { path: "E:\\other" } } };
+  const first = await (await postMcp(call, "good-token")).json();
+  const { id } = first.result.structuredContent.approval;
+  const beforeDenial = lastUpstreamRequest;
+  const denial = await postLocalApproval({ action: "decide", id, decision: "deny" });
+  assert.equal((await denial.json()).result.structuredContent.code, "APPROVAL_DENIED");
+  assert.equal((await (await postMcp(call, "good-token")).json()).result.structuredContent.code, "APPROVAL_DENIED");
+  assert.equal(lastUpstreamRequest, beforeDenial);
+});
+
+test("local approval does not run an operation after the originating OAuth token is revoked", async () => {
+  const call = { jsonrpc: "2.0", method: "tools/call", id: 144,
+    params: { name: "approval_test", arguments: { path: "E:\\revoked" } } };
+  const first = await (await postMcp(call, "good-token")).json();
+  const { id } = first.result.structuredContent.approval;
+  const beforeRetry = lastUpstreamRequest;
+  introspectMode = "inactive";
+  const response = await postLocalApproval({ action: "decide", id, decision: "allow_once" });
+  assert.equal((await response.json()).result.structuredContent.code, "APPROVAL_AUTH_EXPIRED");
+  assert.equal(lastUpstreamRequest, beforeRetry);
+});
 
 // --- tests -----------------------------------------------------------------
 
@@ -248,18 +362,25 @@ test("proxied initialize: OAuth token stripped, upstream key injected, session i
   assert.equal(forwarded.id, 7);
 });
 
-test("proxied tools/list and tools/call return the upstream response as-is", async () => {
+test("tools/list exposes a flat workspace schema and tools/call preserves the result", async () => {
   const listRes = await postMcp({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }, "good-token");
   assert.equal(listRes.status, 200);
   const list = await listRes.json();
   assert.deepEqual(
     list.result.tools.map((t) => t.name),
-    ["ping", "read_file", "execute_command"],
+    ["ping", "read_file", "execute_command", "workspace_context"],
   );
+  assert.deepEqual(list.result.tools[0].inputSchema, { type: "object" });
+  const input = list.result.tools[3].inputSchema;
+  assert.deepEqual(input.properties.action.enum, ["bootstrap", "clear"]);
+  assert.deepEqual(input.required, ["action"]);
+  assert.equal(input.properties.workspaceId.type, "string");
+  assert.equal(input.oneOf, undefined);
 
   const callRes = await postMcp(
     { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "read_file", arguments: { path: "x" } } },
     "good-token",
+    { "Mcp-Protocol-Version": "2025-06-18", "Mcp-Method": "tools/list", "Mcp-Name": "workspace_context" },
   );
   assert.equal(callRes.status, 200);
   const call = await callRes.json();
@@ -274,6 +395,27 @@ test("proxied tools/list and tools/call return the upstream response as-is", asy
   const meta = forwarded.params._meta;
   assert.equal(meta["io.modelcontextprotocol/protocolVersion"], "2026-07-28");
   assert.deepEqual(meta["io.modelcontextprotocol/clientCapabilities"].elicitation, { form: {} });
+  assert.equal(lastUpstreamRequest.headers["mcp-protocol-version"], "2026-07-28");
+  assert.equal(lastUpstreamRequest.headers["mcp-method"], "tools/call");
+  assert.equal(lastUpstreamRequest.headers["mcp-name"], "read_file");
+});
+
+test("tools/list also flattens SSE responses and preserves their event framing", async () => {
+  const response = await postMcp(
+    { jsonrpc: "2.0", id: 8, method: "tools/list" },
+    "good-token",
+    { Accept: "text/event-stream" },
+  );
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "text/event-stream");
+  const body = await response.text();
+  assert.match(body, /^event: message\r\nid: page-1\r\ndata: /);
+  assert.ok(body.endsWith("\r\n\r\n"));
+  const list = JSON.parse(body.split("\r\n")[2].slice(6));
+  assert.equal(list.id, 8);
+  const input = list.result.tools.find((tool) => tool.name === "workspace_context").inputSchema;
+  assert.deepEqual(input.properties.action.enum, ["bootstrap", "clear"]);
+  assert.equal(input.oneOf, undefined);
 });
 
 test("a client that already declares elicitation keeps its own capability object", async () => {

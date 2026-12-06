@@ -5,6 +5,7 @@ import { renameWithRetry } from "./atomicReplace.js";
 import {
   ALLOWED_DIRS,
   APPROVAL_DATA_DIR,
+  GEMINI_ALL_DRIVES_CLIENT_ID,
   OWNER_DEFAULT_DIRS,
   OWNER_USER_ID,
 } from "../config.js";
@@ -15,6 +16,7 @@ import {
   pathKey,
   type CanonicalDirectoryRoot,
 } from "./directoryRoots.js";
+import { isGeminiDriveClient } from "./requestContext.js";
 
 export type EffectiveRootSource = "static" | "owner_default" | "session" | "permanent";
 
@@ -33,6 +35,7 @@ export interface DirectoryGrantStoreOptions {
   staticRoots?: CanonicalDirectoryRoot[];
   ownerUserId?: string;
   ownerRoots?: CanonicalDirectoryRoot[];
+  geminiDriveRoots?: CanonicalDirectoryRoot[];
 }
 
 interface DirectoryGrantFile {
@@ -134,6 +137,7 @@ export class DirectoryGrantStore {
   private readonly staticRoots: CanonicalDirectoryRoot[];
   private readonly ownerUserId: string;
   private readonly ownerRoots: CanonicalDirectoryRoot[];
+  private readonly geminiDriveRoots: CanonicalDirectoryRoot[];
   private readonly session = new Map<string, CanonicalDirectoryRoot[]>();
   private permanent = new Map<string, DirectoryGrantRecord>();
 
@@ -143,6 +147,7 @@ export class DirectoryGrantStore {
     this.staticRoots = validateBatch(options.staticRoots ?? []);
     this.ownerUserId = options.ownerUserId ?? "";
     this.ownerRoots = validateBatch(options.ownerRoots ?? []);
+    this.geminiDriveRoots = validateBatch(options.geminiDriveRoots ?? []);
     this.load();
   }
 
@@ -161,6 +166,7 @@ export class DirectoryGrantStore {
     append(this.staticRoots, "static");
     if (userId !== null && userId === this.ownerUserId) {
       append(this.ownerRoots, "owner_default");
+      if (isGeminiDriveClient(userId)) append(this.geminiDriveRoots, "owner_default");
     }
     if (userId !== null) {
       append(this.session.get(userId) ?? [], "session");
@@ -296,9 +302,22 @@ export class DirectoryGrantStore {
 const staticRoots = ALLOWED_DIRS.map((root) => canonicalizeDirectoryScope(root, "directory"));
 const ownerRoots = OWNER_DEFAULT_DIRS.map((root) => canonicalizeDirectoryScope(root, "directory"));
 
+function getMountedDriveRoots(): CanonicalDirectoryRoot[] {
+  if (process.platform !== "win32") return [];
+  return Array.from("CDEFGHIJKLMNOPQRSTUVWXYZAB").flatMap(letter => {
+    const root = letter + ":\\";
+    try {
+      return fs.statSync(root).isDirectory() ? [canonicalizeDirectoryScope(root, "directory")] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
 export const directoryGrantStore = new DirectoryGrantStore({
   dataDir: APPROVAL_DATA_DIR,
   staticRoots,
   ownerUserId: OWNER_USER_ID,
   ownerRoots,
+  geminiDriveRoots: GEMINI_ALL_DRIVES_CLIENT_ID ? getMountedDriveRoots() : [],
 });

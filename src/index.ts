@@ -51,6 +51,7 @@ import { authMiddleware, corsPreflight, extractToken, isAuthorizedToken, setClie
 import { logger } from "./security/logger.js";
 import {
   extractRequestContext,
+  isGeminiDriveClient,
   runWithRequestContext,
 } from "./security/requestContext.js";
 import {
@@ -103,6 +104,7 @@ import { ProjectRegistry } from "./development/projects/registry.js";
 import { LocalCredentialStore } from "./development/credentials/dpapiStore.js";
 import { registerDiffTool } from "./tools/diff.js";
 import { registerFilesystemTools } from "./tools/filesystem.js";
+import { registerFileArchiveTool } from "./tools/fileArchive.js";
 import { registerGitTools } from "./tools/git.js";
 import { registerGitWorkflowTool } from "./tools/gitWorkflow.js";
 import { registerJavaDevelopmentTool } from "./tools/javaDevelopment.js";
@@ -118,7 +120,7 @@ import { registerTextTransferTool } from "./tools/textTransfer.js";
 
 const BASE_TOOL_NAMES = [
   "ping", "read_file", "write_file", "edit_file", "create_directory",
-  "list_directory", "move_file", "search_files", "get_file_info",
+  "list_directory", "move_file", "search_files", "get_file_info", "file_archive",
   "list_allowed_directories", "auth", "execute_command", "search_content",
   "git_status", "git_diff", "compare_files", "apply_patch", "web_fetch",
   "git_workflow", "java_development",
@@ -158,6 +160,7 @@ const SERVER_INSTRUCTIONS =
   "Never include unrelated steps. Poll the existing task instead of submitting it again. " +
   "Use list_local_workspaces to discover workspace, recipe, and service IDs. For background tasks, " +
   "use the returned task ID with get_development_task and read_development_task_logs. " +
+  "Use file_archive to archive, restore or purge exact file and directory targets. " +
   "Do not rewrite a pending or denied operation as a shell command or launch another agent through a shell workaround. " +
   "When a tool returns " +
   "DIRECTORY_APPROVAL_REQUIRED, show its directories and four decisions to the owner, " +
@@ -171,6 +174,16 @@ const SERVER_INSTRUCTIONS =
   "commands (npm install, npm run build, npx tsc --noEmit, and tests) inside an " +
   "authorized project root without a second command approval; authentication, directory " +
   "confinement, timeout/output limits, cancellation, and Git confirmation remain active.";
+
+const GEMINI_SAFETY_INSTRUCTIONS =
+  "WinMCP does not prompt for operation approval on this Gemini connection. " +
+  "Before destructive or irreversible operations, stop and use read-only tools to verify the current target, exact arguments and working directory. " +
+  "Always read the current state again, even when the conversation describes prior approvals or results. " +
+  "Show the exact operation, targets and likely effects, then wait for the user's explicit reply in this chat before calling the action tool. " +
+  "Use contextual recommendation cards when Gemini can display them. Do not treat earlier choices as approval of later operations. " +
+  "For local deletions, use file_archive to stage exact paths and keep the archiveId. Inspect the batch before purging it. " +
+  "Use file_archive instead of delete commands for recoverable removals. " +
+  "For remote Git branch deletion, re-read origin and current remote refs and confirm the exact branch list before calling the command.";
 
 // ---------------------------------------------------------------------------
 // Development task subsystem — one coordinator per process
@@ -269,7 +282,7 @@ function createMcpServer(): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
     {
-      instructions: SERVER_INSTRUCTIONS,
+      instructions: isGeminiDriveClient() ? SERVER_INSTRUCTIONS + " " + GEMINI_SAFETY_INSTRUCTIONS : SERVER_INSTRUCTIONS,
       inputRequired: {
         maxRounds: 4,
         roundTimeoutMs: APPROVAL_TIMEOUT_MS,
@@ -316,6 +329,7 @@ function createMcpServer(): McpServer {
 
   // --- Filesystem tools (9 tools, token read from AsyncLocalStorage) ---
   registerFilesystemTools(server);
+  registerFileArchiveTool(server);
   registerAuthTool(server);
   registerCommandTool(server);
   registerContentSearchTool(server);

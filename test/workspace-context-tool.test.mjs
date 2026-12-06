@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 
 process.env.OWNER_USER_ID = "owner";
 process.env.AUTH_MODE = "none";
@@ -13,7 +14,9 @@ const { toolError } = await import("../dist/tools/results.js");
 const { WorkspaceContextStore } = await import(
   "../dist/development/workspaces/context.js"
 );
-const { workspaceContext } = await import("../dist/tools/workspaceContext.js");
+const { registerWorkspaceContextTool, workspaceContext } = await import(
+  "../dist/tools/workspaceContext.js"
+);
 
 function baseWorkspace(id, label, workspaceRoot, hints) {
   return {
@@ -89,6 +92,47 @@ test("toolError preserves existing call signatures", () => {
   assert.equal(plain.structuredContent.ok, false);
   assert.equal(plain.structuredContent.code, "OWNER_REQUIRED");
   assert.equal(plain.structuredContent.nextAction, undefined);
+});
+
+test("workspace_context tools/call gives retry instructions for path arguments", async () => {
+  const { deps, root } = await makeDeps();
+  const handler = createMcpHandler(() => {
+    const server = new McpServer({ name: "win-mcp-test", version: "1.0.0" });
+    registerWorkspaceContextTool(server, deps);
+    return server;
+  });
+  try {
+    for (const args of [
+      { path: root },
+      { action: "bootstrap", path: root },
+    ]) {
+      const response = await handler.fetch(new Request("http://localhost/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": "2025-06-18",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "workspace_context", arguments: args },
+        }),
+      }));
+      assert.equal(response.status, 200);
+      const payload = await response.text();
+      const data = payload.split(/\r?\n/).find((line) => line.startsWith("data:"));
+      const { result } = JSON.parse(data ? data.slice(5) : payload);
+      assert.equal(result.isError, true);
+      assert.match(result.content[0].text, /\{"action":"bootstrap"\}/);
+      assert.match(result.content[0].text, /workspaceId/);
+      assert.equal(result.content[0].text.includes(root), false);
+    }
+  } finally {
+    await handler.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("bootstrap returns selected authorized workspace and Android route", async () => {
