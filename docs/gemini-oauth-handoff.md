@@ -4,7 +4,7 @@
 
 ## 分支与边界
 
-- 工作分支：`codex/gemini-oauth-test`，跟踪 `origin/codex/gemini-oauth-test`。实现基线：`2e65ce7`。接手先用 `git status --short --branch` 确认当前分支及原有改动；不要覆盖本机修改或推送到 `main`。
+- 原测试分支的历史已合入 `main`，最后一笔提交为 `28f4ade`。继续测试时，先用 `git status --short --branch` 检查本机改动，再从 `main` 创建独立测试分支。
 - 只操作独立 OAuth 测试服务。不要更改或重启生产 WinMCP、生产隧道、DNS、审批或目录授权，不要增加 `ping` 以外的工具。原有桌面启停脚本和已知问题的改动另行处理。
 - 生产密钥、测试 PIN、OAuth 回调参数、令牌、私有配置和运行数据不得进入 Git、聊天、截图或日志。测试域名、客户端 ID 和登记回调从本机测试配置取值；不要将内省密钥当作 Gemini 客户端密钥。
 
