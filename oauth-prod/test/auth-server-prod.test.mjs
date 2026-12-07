@@ -15,6 +15,11 @@ const REDIRECT_URI = "https://oauth-redirect.googleusercontent.com/r/user_bound_
 const ISSUER = "https://mcp-oauth.example.com";
 const RESOURCE = "https://mcp-oauth.example.com/mcp";
 
+// A second Gemini account's connector gets its own client id and its own
+// redirect URI. Both must be accepted by the same server instance.
+const SECOND_CLIENT_ID = "gemini-second-client";
+const SECOND_REDIRECT_URI = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-second";
+
 const TEST = {
   AS_PORT: "0",
   AS_ISSUER: ISSUER,
@@ -24,6 +29,7 @@ const TEST = {
   AS_DATA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), "winmcp-as-prod-test-")),
   AS_GEMINI_CLIENT_ID: "gemini-prod-test-client",
   AS_GEMINI_REDIRECT_URI: REDIRECT_URI,
+  AS_GEMINI_CLIENTS: `${SECOND_CLIENT_ID}|${SECOND_REDIRECT_URI}`,
   AS_ALLOWED_SUBJECT: "owner",
   AS_INTROSPECTION_CLIENT_ID: "bridge-prod-introspect",
   AS_INTROSPECTION_CLIENT_SECRET: "bridge-prod-introspect-secret",
@@ -428,4 +434,61 @@ test("health reports the production service name", async () => {
   const body = await res.json();
   assert.equal(body.service, "winmcp-oauth-as-prod");
   assert.equal(body.issuer, ISSUER);
+});
+
+// --- multi-account ---------------------------------------------------------
+
+test("second Gemini client completes the whole flow without client_id at the token endpoint", async () => {
+  const { params, verifier } = authorizeQuery({ state: "second-client" });
+  params.set("client_id", SECOND_CLIENT_ID);
+  params.set("redirect_uri", SECOND_REDIRECT_URI);
+
+  const page = await fetch(`${base}/authorize?${params}`, { redirect: "manual" });
+  assert.equal(page.status, 200, "second client must get the consent page");
+
+  const approval = await postForm(`${base}/authorize`, {
+    ...Object.fromEntries(params),
+    pin: TEST.AS_OWNER_PIN,
+    consent: "approve",
+  });
+  assert.equal(approval.status, 302);
+  const code = new URL(approval.headers.get("location")).searchParams.get("code");
+  assert.ok(code, "second client must receive a code");
+
+  // A public client may omit client_id; the code record decides whose it is.
+  const token = await postForm(`${base}/token`, {
+    grant_type: "authorization_code",
+    code,
+    redirect_uri: SECOND_REDIRECT_URI,
+    code_verifier: verifier,
+  });
+  assert.equal(token.status, 200);
+  const issued = await token.json();
+  assert.ok(issued.access_token);
+
+  const { body } = await introspect(issued.access_token);
+  assert.equal(body.active, true);
+  assert.equal(body.client_id, SECOND_CLIENT_ID);
+  assert.equal(body.sub, TEST.AS_ALLOWED_SUBJECT);
+});
+
+test("a redirect URI registered to another client is rejected fatally, without redirecting", async () => {
+  // First client's id paired with the second client's callback.
+  const { params } = authorizeQuery({ state: "cross-client" });
+  params.set("redirect_uri", SECOND_REDIRECT_URI);
+
+  const res = await fetch(`${base}/authorize?${params}`, { redirect: "manual" });
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).error, "invalid_request");
+  assert.equal(res.headers.get("location"), null, "must never redirect to an unregistered URI");
+});
+
+test("an unregistered client id is rejected", async () => {
+  const { params } = authorizeQuery({ state: "unknown-client" });
+  params.set("client_id", "not-a-registered-client");
+
+  const res = await fetch(`${base}/authorize?${params}`, { redirect: "manual" });
+  assert.equal(res.status, 302);
+  const loc = new URL(res.headers.get("location"));
+  assert.equal(loc.searchParams.get("error"), "invalid_client");
 });

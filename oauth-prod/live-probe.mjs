@@ -8,7 +8,9 @@ import fs from 'node:fs';
 
 const AS = 'http://127.0.0.1:3012';
 const BRIDGE = 'http://127.0.0.1:3020';
-const RESOURCE = 'https://mcp-oauth.example.com/mcp';
+// Read from the deployment's own env file rather than baking one operator's
+// public hostname into a probe script that ships with the repository.
+const RESOURCE = process.env.AS_RESOURCE_URL || 'https://mcp-oauth.example.com/mcp';
 
 function loadEnv(file) {
   const out = {};

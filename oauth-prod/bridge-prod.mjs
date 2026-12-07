@@ -265,7 +265,14 @@ export function loadSettings(env = process.env) {
   const upstreamClientKey = required("BRIDGE_UPSTREAM_CLIENT_KEY");
   const introspectionClientId = required("BRIDGE_INTROSPECTION_CLIENT_ID");
   const introspectionClientSecret = required("BRIDGE_INTROSPECTION_CLIENT_SECRET");
-  const geminiClientId = required("BRIDGE_GEMINI_CLIENT_ID");
+  const clientIds = get("BRIDGE_GEMINI_CLIENT_IDS", "");
+  if (/[\x00-\x1f\x7f]/.test(clientIds)) {
+    throw new Error("BRIDGE_GEMINI_CLIENT_IDS must not contain control characters");
+  }
+  const geminiClientIds = new Set(clientIds.split(",").map((id) => id.trim()).filter(Boolean));
+  if (get("BRIDGE_GEMINI_CLIENT_ID", undefined) !== undefined || geminiClientIds.size === 0) {
+    geminiClientIds.add(required("BRIDGE_GEMINI_CLIENT_ID"));
+  }
   const allowedSubject = required("BRIDGE_ALLOWED_SUBJECT");
   // Identity asserted to the upstream server. It must NOT equal the server's
   // OWNER_USER_ID: WinMCP drops an owner claim that does not come from the
@@ -288,7 +295,7 @@ export function loadSettings(env = process.env) {
     upstreamClientKey,
     introspectionClientId,
     introspectionClientSecret,
-    geminiClientId,
+    geminiClientIds,
     allowedSubject,
     upstreamUser,
     declareElicitation,
@@ -343,7 +350,7 @@ function checkToken(claims, settings, nowSeconds) {
     claims?.active !== true ||
     claims.iss !== settings.issuer ||
     claims.sub !== settings.allowedSubject ||
-    claims.client_id !== settings.geminiClientId ||
+    !settings.geminiClientIds.has(claims.client_id) ||
     !audOk ||
     !Number.isSafeInteger(claims.exp) ||
     claims.exp <= now ||

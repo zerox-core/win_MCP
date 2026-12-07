@@ -10,7 +10,7 @@ processes run separately on the Windows machine:
 | Bridge (resource server) | `bridge-prod.mjs` | `127.0.0.1:3020` | Validates OAuth tokens, proxies MCP JSON-RPC to production WinMCP |
 
 This is the **production** counterpart of the ping-only test entry
-(`oauth-bridge/` + `oauth-as/`, scope `mcp:ping`, `mcp-test.example.com`).
+(`oauth-bridge/` + `oauth-as/`, scope `mcp:ping`).
 The test entry is untouched by this build. Production WinMCP itself is
 not modified: the bridge forwards to the existing production endpoint
 (`http://127.0.0.1:3000/mcp`) with the existing production client key.
@@ -63,8 +63,9 @@ machine running WinMCP.
 | `AS_OWNER_PIN` | **yes**, min 8 chars | Owner PIN checked at `/authorize` (constant-time compare) |
 | `AS_JWT_SECRET` | **yes**, min 32 chars | HS256 signing key. Env only, never in files |
 | `AS_DATA_DIR` | no (default `./data`) | File-backed JSON store (`clients.json`, `codes.json`, `tokens.json`, `authorize.log`) |
-| `AS_GEMINI_CLIENT_ID` | **yes** | Pre-registered public client id for Gemini (fresh UUID, no secret) |
-| `AS_GEMINI_REDIRECT_URI` | **yes** | Must equal the captured production redirect URI exactly (see below) |
+| `AS_GEMINI_CLIENTS` | unless the legacy pair is set | Comma-separated `client_id\|redirect_uri` entries. Repeat a client ID to register another exact redirect URI for it. |
+| `AS_GEMINI_CLIENT_ID` | legacy (set with `AS_GEMINI_REDIRECT_URI`) | Public client ID (`<uuid>`); still supported for single-account installs. |
+| `AS_GEMINI_REDIRECT_URI` | legacy (set with `AS_GEMINI_CLIENT_ID`) | Exact redirect URI; still supported for single-account installs. |
 | `AS_ALLOWED_SUBJECT` | **yes** | Stable subject for the owner, e.g. `owner` |
 | `AS_INTROSPECTION_CLIENT_ID` | **yes** | Client id the bridge uses for `client_secret_basic` introspection |
 | `AS_INTROSPECTION_CLIENT_SECRET` | **yes** | Matching secret (bridge side only — never give it to Gemini) |
@@ -82,7 +83,8 @@ machine running WinMCP.
 | `BRIDGE_UPSTREAM_USER` | for owner access | Must equal WinMCP's `OWNER_USER_ID` for owner tools |
 | `BRIDGE_INTROSPECTION_CLIENT_ID` | **yes** | Must match `AS_INTROSPECTION_CLIENT_ID` |
 | `BRIDGE_INTROSPECTION_CLIENT_SECRET` | **yes** | Must match `AS_INTROSPECTION_CLIENT_SECRET` |
-| `BRIDGE_GEMINI_CLIENT_ID` | **yes** | Must match `AS_GEMINI_CLIENT_ID` |
+| `BRIDGE_GEMINI_CLIENT_IDS` | unless the legacy ID is set | Comma-separated Gemini client IDs. Each must also be registered on the authorization server. |
+| `BRIDGE_GEMINI_CLIENT_ID` | legacy | Single allowed client ID; still supported for single-account installs. |
 | `BRIDGE_ALLOWED_SUBJECT` | **yes** | Must match `AS_ALLOWED_SUBJECT` |
 
 ## Start
@@ -118,6 +120,22 @@ advertised in discovery metadata. Register once, manually:
    goes in the Gemini dialog.
 4. In the Gemini dialog, fill the URL + client ID, leave the secret blank,
    verify the redirect URI matches exactly, then associate.
+
+## Adding a second Gemini account
+
+1. In Gemini web, create a new custom MCP connector for the same URL:
+   `https://mcp-oauth.example.com/mcp`.
+2. Copy the new redirect URI Gemini generates (it differs per connector) and
+   note the connector's client ID (`<uuid>`).
+3. Append `<uuid>|<redirect-uri>` to `AS_GEMINI_CLIENTS` and add `<uuid>` to
+   `BRIDGE_GEMINI_CLIENT_IDS`, separating entries with commas. Keep the first
+   account's existing settings; the legacy variables and the lists work together.
+4. Restart the authorization server and the bridge, then finish associating the
+   new connector in Gemini.
+
+The authorization server rewrites `clients.json` from environment variables at
+startup. All registered Gemini accounts share the same owner subject and
+`mcp:full` scope by design, so the second account gets the same access as the first.
 
 ## Tunnel routing
 
@@ -163,7 +181,8 @@ Cloudflare Tunnel on the Windows machine.
 Introspection POST to `BRIDGE_INTROSPECTION_URL` with `client_secret_basic`
 (the bridge's own credential), 3 s timeout. The token must satisfy **all**
 of: `active: true`, `iss` == `BRIDGE_ISSUER` exactly, `sub` ==
-`BRIDGE_ALLOWED_SUBJECT`, `client_id` == `BRIDGE_GEMINI_CLIENT_ID`,
+`BRIDGE_ALLOWED_SUBJECT`, `client_id` in the allowlist from
+`BRIDGE_GEMINI_CLIENT_IDS` and/or `BRIDGE_GEMINI_CLIENT_ID`,
 `aud` == the full resource URL (string or single-element array),
 `exp` in the future, `scope` containing `mcp:full`. Otherwise:
 

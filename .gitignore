@@ -1,8 +1,10 @@
 node_modules/
 tools/ngrok/
 dist/
+# Every .env variant: the plain file, backups (.env.bak-*), and the per-process
+# oauth-prod files. Only the two checked-in templates are exempt.
 .env
-.env.*
+.env*
 !.env.example
 !.env.test.example
 logs/
@@ -49,6 +51,15 @@ local-workspaces.json
 
 # Operator trash: soft-deleted files can hold anything the operator deleted
 /.trash/
+
+# Deployment-specific handover notes: they document THIS machine's real hostnames,
+# client ids and pairings, so they are not safe to publish. Generic handover docs
+# (docs/handoff-current.md) stay tracked and use placeholders.
+/docs/HANDOFF-*.md
+
+# Generated UI asset whose provenance is not verified. Keep it local until someone
+# confirms what it depicts; a background image can carry EXIF/location metadata.
+/oauth-prod/oauth-bg.b64
 
 # Scratch artifacts from a one-off debugging session, never part of the product
 /oauth-as/codex-*.md

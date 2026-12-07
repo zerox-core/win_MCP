@@ -11,12 +11,12 @@
  * the production WinMCP server.
  *
  * Adapted from the ping-only test AS (winmcp-oauth-as/auth-server.mjs) with:
- *   - issuer https://mcp-oauth.example.com, resource https://mcp-oauth.example.com/mcp
+ *   - issuer/resource taken from AS_ISSUER and AS_RESOURCE_URL
  *   - scope mcp:full (the bridge proxies ALL production tools, not just ping)
  *   - listens on 127.0.0.1:3012 by default
  *   - the Gemini redirect URI is NOT hardcoded: Gemini generates a new one
  *     per custom app. Capture it from the Gemini dialog for the production
- *     app and set AS_GEMINI_REDIRECT_URI exactly (see README.md).
+ *     app and register it verbatim (see README.md).
  *   - the deployed test-AS fixes ported over: after code issuance, browsers
  *     get a 200 confirmation page with a manual "continue" link (+ 2s
  *     auto-redirect) instead of relying only on the 302; a wrong PIN stays
@@ -37,11 +37,16 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { loginPage, confirmationPage, rateLimitedPage } from "./oauth-ui.mjs";
 
 // ---------------------------------------------------------------------------
 // Constants (fixed by the production integration)
 // ---------------------------------------------------------------------------
 
+// Defaults are placeholders on purpose: a real deployment sets AS_ISSUER and
+// AS_RESOURCE_URL explicitly. Hardcoding one operator's domain here both leaked
+// that hostname into a public repository and made the defaults wrong for anyone
+// else using this server.
 export const DEFAULT_ISSUER = "https://mcp-oauth.example.com";
 export const DEFAULT_RESOURCE_URL = "https://mcp-oauth.example.com/mcp";
 export const SCOPE = "mcp:full";
@@ -147,6 +152,79 @@ function saveJsonAtomic(file, value) {
 // Settings
 // ---------------------------------------------------------------------------
 
+/**
+ * A Gemini redirect URI is generated per custom app, so it must be an absolute
+ * HTTPS URL with no wildcard. It is NOT hardcoded: capture it from the Gemini
+ * dialog and register it verbatim, otherwise the exact-match check below can
+ * never pass.
+ */
+function validateGeminiRedirectUri(value, name) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`${name} must be an absolute HTTPS URL with no wildcard`);
+  }
+  if (url.protocol !== "https:" || url.username || url.password || value.includes("*")) {
+    throw new Error(`${name} must be an absolute HTTPS URL with no wildcard`);
+  }
+}
+
+/**
+ * Registered Gemini clients: client_id -> [redirect_uri, ...].
+ *
+ * Each Gemini account creates its own custom app and therefore its own public
+ * client id and redirect URI, so supporting a second account means supporting
+ * more than one registered pair. Repeating a client id with a different
+ * redirect URI adds a second URI to that client instead of replacing it.
+ *
+ * `AS_GEMINI_CLIENTS` holds pairs as `client_id|redirect_uri`, comma separated.
+ * The legacy `AS_GEMINI_CLIENT_ID` + `AS_GEMINI_REDIRECT_URI` pair is still read
+ * and folded into the same map, so an existing deployment keeps working.
+ */
+export function parseGeminiClients(env = process.env) {
+  const read = (name) => {
+    const value = env[name];
+    return value === undefined ? undefined : String(value).trim();
+  };
+  /** @type {Map<string, string[]>} */
+  const clients = new Map();
+  const add = (clientId, redirectUri, origin) => {
+    if (!clientId) throw new Error(`${origin} is missing a client_id`);
+    if (!redirectUri) throw new Error(`${origin} is missing a redirect_uri`);
+    validateGeminiRedirectUri(redirectUri, origin);
+    const list = clients.get(clientId) ?? [];
+    if (!list.includes(redirectUri)) list.push(redirectUri);
+    clients.set(clientId, list);
+  };
+
+  for (const piece of (read("AS_GEMINI_CLIENTS") ?? "").split(",")) {
+    const entry = piece.trim();
+    if (!entry) continue;
+    const separator = entry.indexOf("|");
+    if (separator <= 0) {
+      throw new Error(`AS_GEMINI_CLIENTS entry "${entry}" must be client_id|redirect_uri`);
+    }
+    add(entry.slice(0, separator).trim(), entry.slice(separator + 1).trim(), "AS_GEMINI_CLIENTS entry");
+  }
+
+  const singleClientId = read("AS_GEMINI_CLIENT_ID");
+  const singleRedirectUri = read("AS_GEMINI_REDIRECT_URI");
+  if (singleClientId || singleRedirectUri) {
+    if (!singleClientId || !singleRedirectUri) {
+      throw new Error("AS_GEMINI_CLIENT_ID and AS_GEMINI_REDIRECT_URI must be set together");
+    }
+    add(singleClientId, singleRedirectUri, "AS_GEMINI_CLIENT_ID/AS_GEMINI_REDIRECT_URI");
+  }
+
+  if (clients.size === 0) {
+    throw new Error(
+      "AS_GEMINI_CLIENTS (or AS_GEMINI_CLIENT_ID plus AS_GEMINI_REDIRECT_URI) is required",
+    );
+  }
+  return clients;
+}
+
 export function loadSettings(env = process.env) {
   const get = (name, def) => {
     const v = env[name];
@@ -170,19 +248,7 @@ export function loadSettings(env = process.env) {
   if (pin.length < 8) throw new Error("AS_OWNER_PIN must be at least 8 characters");
   const jwtSecret = required("AS_JWT_SECRET");
   if (jwtSecret.length < 32) throw new Error("AS_JWT_SECRET must be at least 32 characters");
-  const geminiClientId = required("AS_GEMINI_CLIENT_ID");
-  const geminiRedirectUri = required("AS_GEMINI_REDIRECT_URI");
-  // The redirect URI is generated by Gemini per custom app: it must be an
-  // absolute HTTPS URL with no wildcard. It is NOT hardcoded here — capture
-  // it from the Gemini dialog for the production app and set it exactly.
-  try {
-    const u = new URL(geminiRedirectUri);
-    if (u.protocol !== "https:" || u.username || u.password || geminiRedirectUri.includes("*")) {
-      throw new Error("bad");
-    }
-  } catch {
-    throw new Error("AS_GEMINI_REDIRECT_URI must be an absolute HTTPS URL with no wildcard");
-  }
+  const geminiClients = parseGeminiClients(env);
   const allowedSubject = required("AS_ALLOWED_SUBJECT");
   const introspectionClientId = required("AS_INTROSPECTION_CLIENT_ID");
   const introspectionClientSecret = required("AS_INTROSPECTION_CLIENT_SECRET");
@@ -198,8 +264,7 @@ export function loadSettings(env = process.env) {
     resourceUrl,
     ownerPin: pin,
     jwtSecret,
-    geminiClientId,
-    geminiRedirectUri,
+    geminiClients,
     allowedSubject,
     introspectionClientId,
     introspectionClientSecret,
@@ -220,13 +285,18 @@ export function createServer(settings) {
   const auditFile = path.join(dataDir, "authorize.log");
 
   // clients.json is seeded from env at startup (manual registration only).
-  const clients = {
-    [settings.geminiClientId]: {
-      client_id: settings.geminiClientId,
-      redirect_uri: settings.geminiRedirectUri,
+  // Each Gemini account's custom app is one public client with one redirect URI;
+  // a client id registered with several URIs keeps them all.
+  const clients = {};
+  for (const [clientId, redirectUris] of settings.geminiClients) {
+    clients[clientId] = {
+      client_id: clientId,
+      redirect_uris: [...redirectUris],
+      // Kept for compatibility with anything reading the single-URI shape.
+      redirect_uri: redirectUris[0],
       public_client: true,
-    },
-  };
+    };
+  }
   saveJsonAtomic(clientsFile, clients);
 
   let codes = loadJson(codesFile, {}); // codeHash -> record
@@ -435,12 +505,24 @@ export function createServer(settings) {
     };
   }
 
+  /** Registered redirect URIs for a client id, or null when the client is unknown. */
+  function registeredRedirectUris(clientId) {
+    const list = settings.geminiClients.get(clientId);
+    return list ? list : null;
+  }
+
+  /** True when this client id/redirect URI pair was registered at startup. */
+  function isRegisteredClient(clientId, redirectUri) {
+    const list = registeredRedirectUris(clientId);
+    return Boolean(list) && list.includes(redirectUri);
+  }
+
   function validateAuthorizeParams(p) {
     if (p.responseType !== "code") return { error: "unsupported_response_type", desc: "response_type must be code" };
-    if (!p.clientId || p.clientId !== settings.geminiClientId) {
+    if (!p.clientId || !registeredRedirectUris(p.clientId)) {
       return { error: "invalid_client", desc: "unknown client_id" };
     }
-    if (!p.redirectUri || p.redirectUri !== settings.geminiRedirectUri) {
+    if (!p.redirectUri || !isRegisteredClient(p.clientId, p.redirectUri)) {
       return { error: "invalid_request", desc: "redirect_uri does not match the registered value", fatal: true };
     }
     if (!p.codeChallenge || p.codeChallengeMethod !== "S256") {
@@ -464,118 +546,6 @@ export function createServer(settings) {
     res.end();
   }
 
-  function authorizationPage(title, content, head = "") {
-    return `<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-${head}
-<title>${title} | WinMCP</title>
-<style>
-  :root {
-    color-scheme: light;
-    --page: #f7f8fa; --surface: #fff; --line: #e4e7ec;
-    --text: #1a1d21; --muted: #535d6b; --blue: #2457d5; --blue-hover: #1948bf;
-    --error: #a3242d; --success: #14643d;
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; min-height: 100vh; padding: 32px 16px;
-    display: grid; grid-template-columns: minmax(0, 1fr); place-items: center;
-    background: var(--page); color: var(--text);
-    font: 15px/1.65 Inter, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
-  }
-  main {
-    width: min(100%, 448px); padding: 32px; border: 1px solid var(--line);
-    border-radius: 12px; background: var(--surface);
-    box-shadow: 0 1px 2px rgb(16 24 40 / 4%), 0 12px 32px rgb(16 24 40 / 7%);
-  }
-  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; font-weight: 700; }
-  .brand::before { content: ""; width: 4px; height: 18px; border-radius: 2px; background: var(--blue); }
-  h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.35; text-wrap: balance; }
-  p { margin: 0; }
-  .lead, .hint { color: var(--muted); }
-  .scope { margin: 20px 0 24px; padding: 12px 14px; border-inline-start: 2px solid #9cb7fa; background: #eef3fe; }
-  .scope dt { margin-bottom: 3px; font-weight: 650; }
-  .scope dd { margin: 0; color: var(--muted); }
-  label { display: block; margin-bottom: 6px; font-weight: 650; }
-  input[type=password] {
-    width: 100%; min-height: 48px; padding: 10px 12px; border: 1px solid #aeb7c5;
-    border-radius: 6px; background: var(--surface); color: var(--text); font: inherit;
-  }
-  input[aria-invalid=true] { border-color: var(--error); }
-  .hint, .error { margin-top: 6px; font-size: 14px; }
-  .error { color: var(--error); }
-  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
-  .button {
-    min-height: 44px; min-width: 88px; padding: 8px 16px; border: 1px solid transparent;
-    border-radius: 6px; display: inline-flex; align-items: center; justify-content: center;
-    font: inherit; font-weight: 650; text-decoration: none; cursor: pointer;
-  }
-  .primary { background: var(--blue); color: #fff; }
-  .primary:hover { background: var(--blue-hover); }
-  .secondary { background: var(--surface); border-color: #aeb7c5; color: var(--text); }
-  .secondary:hover { background: var(--page); }
-  :focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
-  .success { color: var(--success); }
-  @media (max-width: 400px) { main { padding: 24px; } .actions > .button { flex: 1; } }
-</style>
-</head>
-<body>
-<main aria-labelledby="page-title">
-<p class="brand">WinMCP</p>
-${content}
-</main>
-</body>
-</html>`;
-  }
-
-  function loginPage(p, errorMessage) {
-    const hidden = (name, value) =>
-      `<input type="hidden" name="${name}" value="${escapeHtml(value ?? "")}">`;
-    const err = errorMessage
-      ? `<p class="error" id="pin-error" role="alert">${escapeHtml(errorMessage)}</p>`
-      : "";
-    const pinAccessibility = errorMessage
-      ? 'aria-describedby="pin-hint pin-error" aria-invalid="true"'
-      : 'aria-describedby="pin-hint"';
-    return authorizationPage("授权 Gemini", `
-<h1 id="page-title">授权 Gemini 访问 WinMCP</h1>
-<p class="lead">Gemini 正在申请连接此 WinMCP 实例。</p>
-<dl class="scope">
-<dt>授权范围</dt>
-<dd>全部生产工具，包括文件访问和命令执行。</dd>
-</dl>
-<form method="post" action="/authorize">
-${hidden("response_type", p.responseType)}
-${hidden("client_id", p.clientId)}
-${hidden("redirect_uri", p.redirectUri)}
-${hidden("scope", p.scope)}
-${hidden("state", p.state)}
-${hidden("code_challenge", p.codeChallenge)}
-${hidden("code_challenge_method", p.codeChallengeMethod)}
-${hidden("resource", p.resource)}
-<label for="pin">WinMCP PIN</label>
-<input id="pin" type="password" name="pin" autocomplete="off" required ${pinAccessibility}>
-${err}
-<p id="pin-hint" class="hint">仅 WinMCP 所有者可以批准此请求。</p>
-<div class="actions">
-<button class="button primary" type="submit" name="consent" value="approve">允许授权</button>
-<button class="button secondary" type="submit" name="consent" value="deny" formnovalidate>拒绝</button>
-</div>
-</form>`);
-  }
-
-  function confirmationPage(redirectUrl) {
-    const safe = escapeHtml(redirectUrl);
-    return authorizationPage("授权成功", `
-<h1 class="success" id="page-title">授权成功</h1>
-<p class="lead">正在返回 Gemini。若页面没有自动跳转，请点击下方按钮。</p>
-<div class="actions"><a class="button primary" href="${safe}">返回 Gemini</a></div>`,
-      `<meta http-equiv="refresh" content="2;url=${safe}">`);
-  }
-
   async function handleAuthorizeGet(req, res, url) {
     const p = authorizeParams(url.searchParams);
     const err = validateAuthorizeParams(p);
@@ -592,6 +562,9 @@ ${err}
     const ip = clientIp(req);
     if (pinBlocked(ip)) {
       auditAuthorize("rate_limited", "");
+      if (wantsHtml(req)) {
+        return sendHtml(res, 429, rateLimitedPage());
+      }
       return sendJson(res, 429, { error: "slow_down", error_description: "too many failed attempts, try again later" }, true);
     }
     let body;
@@ -675,7 +648,8 @@ ${err}
     }
     const f = new URLSearchParams(body);
     const grantType = f.get("grant_type");
-    const clientId = f.get("client_id") ?? settings.geminiClientId;
+    // When omitted, client_id comes from the grant record, not a default client.
+    const clientId = f.get("client_id");
 
     if (grantType === "authorization_code") {
       const code = f.get("code") ?? "";
@@ -686,7 +660,8 @@ ${err}
       if (!rec || rec.used || rec.exp <= now) {
         return oauthError(res, 400, "invalid_grant", "authorization code is invalid or expired");
       }
-      if (rec.client_id !== clientId || rec.redirect_uri !== redirectUri) {
+      const effectiveClientId = clientId ?? rec.client_id;
+      if (effectiveClientId !== rec.client_id || rec.redirect_uri !== redirectUri) {
         return oauthError(res, 400, "invalid_grant", "authorization code does not match client or redirect_uri");
       }
       if (sha256B64url(verifier) !== rec.code_challenge) {
@@ -705,7 +680,8 @@ ${err}
       if (!rec || rec.revoked || rec.exp <= now) {
         return oauthError(res, 400, "invalid_grant", "refresh token is invalid or expired");
       }
-      if (rec.client_id !== clientId) {
+      const effectiveClientId = clientId ?? rec.client_id;
+      if (effectiveClientId !== rec.client_id) {
         return oauthError(res, 400, "invalid_grant", "refresh token does not belong to this client");
       }
       // Rotate: invalidate the old refresh token and its access token pair.
@@ -736,7 +712,7 @@ ${err}
       safeEqual(basic.id, settings.introspectionClientId) &&
       safeEqual(basic.secret, settings.introspectionClientSecret);
     const publicClientAuth =
-      !basic && (f.get("client_id") ?? "") === settings.geminiClientId;
+      !basic && registeredRedirectUris(f.get("client_id") ?? "") !== null;
     if (!introspectionAuth && !publicClientAuth) {
       // RFC 7009: invalid client -> 401, but an unknown token is still 200.
       // Auth failure is about the caller, so report it.

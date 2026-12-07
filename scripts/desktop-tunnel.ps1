@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Start', 'Stop', 'Status')][string]$Action = 'Start',
+    [ValidateSet('Start', 'Stop', 'Status', 'Restart')][string]$Action = 'Start',
     # Kept because both desktop shortcuts pass it. The shortcuts open a console
     # window that closes the instant the script exits, so without a pause a
     # failure flashes past unread. Declaring it here is also what made the
@@ -66,6 +66,20 @@ switch ($Action) {
         while ((Get-DaemonPid) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 300 }
         if (Get-DaemonPid) { throw 'The WinMCP daemon did not stop within 20 seconds.' }
         Write-Host 'WinMCP daemon stopped.'
+        exit 0
+    }
+    'Restart' {
+        $daemonPid = Get-DaemonPid
+        if ($daemonPid) {
+            # This worker was launched by the panel and must survive the restart.
+            # Stop only the supervisor; its replacement takes over the old children.
+            Stop-Process -Id $daemonPid -Force -ErrorAction Stop
+            $deadline = [DateTime]::UtcNow.AddSeconds(20)
+            while ((Get-DaemonPid) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 300 }
+            if (Get-DaemonPid) { throw 'The old WinMCP daemon did not exit.' }
+        }
+        $node = (Get-Command node.exe -ErrorAction Stop).Source
+        Start-Process -FilePath $node -ArgumentList ('"' + $daemon + '"') -WorkingDirectory $root -WindowStyle Hidden
         exit 0
     }
     'Start' {

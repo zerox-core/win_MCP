@@ -1,0 +1,59 @@
+:root {
+  color-scheme: light dark;
+  --surface: light-dark(#fff, #242628);
+  --text: light-dark(#1c1d20, #f0f0f2);
+  --muted: light-dark(#555962, #abadb5);
+  --subtle: light-dark(#f5f6f8, #303235);
+  --line: light-dark(#d9dce2, #4b4d53);
+  --accent: light-dark(#2553bd, #adc6ff);
+  --primary-text: light-dark(#fff, #17263f);
+  --primary-hover: light-dark(#1d459f, #c2d4ff);
+  background: var(--surface);
+  color: var(--text);
+  font: 14px/1.5 Inter, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+* { box-sizing: border-box; }
+[hidden], #status:empty { display: none; }
+body, h1, p { margin: 0; }
+main { padding: 20px; }
+.heading-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; color: var(--muted); font-size: 12px; }
+.brand { color: var(--text); font-weight: 650; }
+.tool, #target code { font: 12px/1.5 "IBM Plex Mono", Consolas, monospace; overflow-wrap: anywhere; }
+h1 { margin-top: 5px; font-size: 21px; line-height: 1.3; text-wrap: balance; }
+.details { margin-top: 14px; padding: 10px 12px; border-radius: 6px; background: var(--subtle); }
+.field-label { display: block; color: var(--muted); font-size: 12px; font-weight: 650; }
+#target { max-height: 112px; margin-top: 3px; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+#target code { display: block; font-size: 13px; }
+.scope-field, #status { margin-top: 14px; }
+.scope-note, #status { color: var(--muted); font-size: 12px; }
+.scope-note { margin-top: 5px; }
+select {
+  width: 100%;
+  margin-top: 5px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+}
+footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+select, button { min-height: 40px; border-radius: 6px; font: inherit; }
+button {
+  min-width: 72px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 650;
+  cursor: pointer;
+}
+button:hover { background: var(--subtle); }
+.primary { border-color: transparent; background: var(--accent); color: var(--primary-text); }
+.primary:hover { background: var(--primary-hover); }
+:is(button, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:disabled, select:disabled { opacity: .65; cursor: default; }
+
+@media (max-width: 350px) {
+  main { padding: 16px; }
+  footer > button { flex: 1; }
+}

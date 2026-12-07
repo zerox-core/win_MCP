@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WinMCP 操作审批</title>
+  <link rel="stylesheet" href="approval.css">
+  <script src="approval.js" defer></script>
+</head>
+<body>
+  <main aria-labelledby="title">
+    <header>
+      <div class="heading-meta">
+        <span class="brand">WinMCP</span>
+        <span id="tool" class="tool"></span>
+      </div>
+      <h1 id="title">操作审批</h1>
+    </header>
+    <section id="details" class="details" aria-labelledby="details-label" hidden>
+      <p id="details-label" class="field-label"></p>
+      <div id="target"></div>
+    </section>
+    <div id="scope-field" class="scope-field" hidden>
+      <label class="field-label" for="scope">授权时长</label>
+      <select id="scope" aria-describedby="scope-note"></select>
+      <p id="scope-note" class="scope-note"></p>
+    </div>
+    <p id="status" role="status" aria-live="polite">正在读取待审批请求…</p>
+    <footer id="actions" hidden>
+      <button id="deny" type="button">拒绝</button>
+      <button id="allow" class="primary" type="button" data-decision="allow_once">允许</button>
+    </footer>
+  </main>
+</body>
+</html>

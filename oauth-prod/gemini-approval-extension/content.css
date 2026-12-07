@@ -1,0 +1,23 @@
+#winmcp-gemini-approval {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(420px, calc(100vw - 28px));
+  max-width: none;
+  max-height: calc(100dvh - 28px);
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  box-shadow: 0 14px 44px rgb(0 0 0 / 34%);
+  color-scheme: light dark;
+  background: light-dark(#fff, #242628);
+  overflow: hidden;
+}
+
+#winmcp-gemini-approval::backdrop { background: rgb(0 0 0 / 45%); }
+#winmcp-gemini-approval > iframe {
+  display: block;
+  width: 100%;
+  height: min(var(--winmcp-frame-height, 136px), calc(100dvh - 28px));
+  border: 0;
+}
