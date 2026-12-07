@@ -18,6 +18,7 @@ import type { Express, Request, Response } from "express";
 import { z } from "zod";
 
 import {
+  ALL_PAIRED_CLIENTS_FULL_ACCESS,
   ALLOWED_DIRS,
   APPROVAL_DATA_DIR,
   APPROVAL_TIMEOUT_MS,
@@ -51,7 +52,7 @@ import { authMiddleware, corsPreflight, extractToken, isAuthorizedToken, setClie
 import { logger } from "./security/logger.js";
 import {
   extractRequestContext,
-  isGeminiDriveClient,
+  hasFullDriveAccess,
   runWithRequestContext,
 } from "./security/requestContext.js";
 import {
@@ -175,14 +176,13 @@ const SERVER_INSTRUCTIONS =
   "authorized project root without a second command approval; authentication, directory " +
   "confinement, timeout/output limits, cancellation, and Git confirmation remain active.";
 
-const GEMINI_SAFETY_INSTRUCTIONS =
-  "WinMCP does not prompt for operation approval on this Gemini connection. " +
+const SOFT_APPROVAL_INSTRUCTIONS =
+  "This WinMCP connection uses conversational approval for sensitive operations. " +
   "Before destructive or irreversible operations, stop and use read-only tools to verify the current target, exact arguments and working directory. " +
   "Always read the current state again, even when the conversation describes prior approvals or results. " +
   "Show the exact operation, targets and likely effects, then wait for the user's explicit reply in this chat before calling the action tool. " +
-  "Use contextual recommendation cards when Gemini can display them. Do not treat earlier choices as approval of later operations. " +
-  "For local deletions, use file_archive to stage exact paths and keep the archiveId. Inspect the batch before purging it. " +
-  "Use file_archive instead of delete commands for recoverable removals. " +
+  "Use the client's suggested replies when available. Do not treat earlier choices as approval of later operations. " +
+  "Use file_archive for recoverable local deletions when available. Stage exact paths, keep the archiveId, and inspect the batch before purging it. " +
   "For remote Git branch deletion, re-read origin and current remote refs and confirm the exact branch list before calling the command.";
 
 // ---------------------------------------------------------------------------
@@ -282,7 +282,7 @@ function createMcpServer(): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
     {
-      instructions: isGeminiDriveClient() ? SERVER_INSTRUCTIONS + " " + GEMINI_SAFETY_INSTRUCTIONS : SERVER_INSTRUCTIONS,
+      instructions: hasFullDriveAccess() ? SERVER_INSTRUCTIONS + " " + SOFT_APPROVAL_INSTRUCTIONS : SERVER_INSTRUCTIONS,
       inputRequired: {
         maxRounds: 4,
         roundTimeoutMs: APPROVAL_TIMEOUT_MS,
@@ -577,6 +577,7 @@ app.get("/health", (req: Request, res: Response) => {
       unsupportedClientPolicy: "deny",
       gitCommandPolicy: GIT_COMMAND_POLICY,
       ownerCommandPolicy: OWNER_COMMAND_POLICY,
+      allPairedClientsFullAccess: ALL_PAIRED_CLIENTS_FULL_ACCESS,
     },
     directoryAuthorization: {
       enabled: true,

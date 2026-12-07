@@ -20,6 +20,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Request } from "express";
 import {
+  ALL_PAIRED_CLIENTS_FULL_ACCESS,
   AUTH_EMAIL_HEADER,
   AUTH_USER_HEADER,
   AUTH_USER_QUERY_PARAM,
@@ -122,9 +123,11 @@ export function getRequestClientId(): string | null {
   return storage.getStore()?.clientId ?? null;
 }
 
-export function isGeminiDriveClient(userId = getRequestUserId()): boolean {
-  return Boolean(GEMINI_ALL_DRIVES_CLIENT_ID && userId === OWNER_USER_ID &&
-    getRequestClientId()?.toLowerCase() === GEMINI_ALL_DRIVES_CLIENT_ID);
+export function hasFullDriveAccess(userId = getRequestUserId()): boolean {
+  const clientId = getRequestClientId();
+  if (!clientId || userId !== getRequestUserId()) return false;
+  return ALL_PAIRED_CLIENTS_FULL_ACCESS || Boolean(GEMINI_ALL_DRIVES_CLIENT_ID &&
+    userId === OWNER_USER_ID && clientId.toLowerCase() === GEMINI_ALL_DRIVES_CLIENT_ID);
 }
 
 export function getRequestEmail(): string | null {

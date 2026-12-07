@@ -384,6 +384,7 @@ export function isOwnerClientId(clientId: string | null | undefined): boolean {
   return OWNER_CLIENT_IDS.includes(clientId.toLowerCase());
 }
 
+export const ALL_PAIRED_CLIENTS_FULL_ACCESS = envBoolean("ALL_PAIRED_CLIENTS_FULL_ACCESS", false);
 export const GEMINI_ALL_DRIVES_CLIENT_ID = process.env.GEMINI_ALL_DRIVES_CLIENT_ID?.trim().toLowerCase() ?? "";
 if (GEMINI_ALL_DRIVES_CLIENT_ID && !isOwnerClientId(GEMINI_ALL_DRIVES_CLIENT_ID)) {
   throw new Error("GEMINI_ALL_DRIVES_CLIENT_ID must name an already bound owner client");

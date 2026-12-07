@@ -13,7 +13,7 @@ import {
   TRUSTED_COMMAND_ALLOWLIST,
   TRUSTED_COMMAND_CLIENTS,
 } from "../config.js";
-import { getRequestClientId, getRequestUserId, isGeminiDriveClient } from "../security/requestContext.js";
+import { getRequestClientId, getRequestUserId, hasFullDriveAccess } from "../security/requestContext.js";
 import { logger } from "../security/logger.js";
 import { directoryGrantStore } from "../security/directoryGrantStore.js";
 import {
@@ -72,8 +72,8 @@ export async function executeCommand(
     COMMAND_PREAPPROVED_EXECUTABLES.includes(risk.executable);
   const userId = getRequestUserId();
   const { confirmationToken: _confirmationToken, ...approvalArgs } = args;
-  const geminiDirect = isGeminiDriveClient();
-  const softGit = !geminiDirect && GIT_COMMAND_POLICY === "soft_owner" &&
+  const softApproval = hasFullDriveAccess();
+  const softGit = !softApproval && GIT_COMMAND_POLICY === "soft_owner" &&
     userId === OWNER_USER_ID && risk.gitCategory !== undefined;
   const ownerDirect = OWNER_COMMAND_POLICY === "direct" &&
     OWNER_USER_ID.length > 0 && userId === OWNER_USER_ID;
@@ -87,7 +87,7 @@ export async function executeCommand(
       TRUSTED_COMMAND_CLIENTS.includes(clientId.toLowerCase()) &&
       TRUSTED_COMMAND_ALLOWLIST.includes(risk.normalized),
   );
-  const direct = geminiDirect || ownerDirect || trustedAllowlisted;
+  const direct = softApproval || ownerDirect || trustedAllowlisted;
   if (softGit && risk.gitCategory === "confirmation_required") {
     const confirmationRequest = {
       userId: OWNER_USER_ID,
@@ -160,7 +160,7 @@ export function registerCommandTool(server: McpServer): void {
     "execute_command",
     {
       description: "Execute a local command inside an allowed working directory. Risky commands require Feishu approval. " +
-        "On Gemini, before a destructive or irreversible command, re-read the live targets, " +
+        "With soft approvals, before a destructive or irreversible command, re-read the live targets, " +
         "show the exact command and working directory to the user, and wait for a fresh reply in chat. " +
         "Use file_archive for recoverable local deletion. " +
         "When OWNER_COMMAND_POLICY=direct, the configured owner may run build verification commands " +
