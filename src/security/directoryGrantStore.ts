@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { renameWithRetry } from "./atomicReplace.js";
 import {
   ALLOWED_DIRS,
+  ALL_PAIRED_CLIENTS_FULL_ACCESS,
   APPROVAL_DATA_DIR,
   GEMINI_ALL_DRIVES_CLIENT_ID,
   OWNER_DEFAULT_DIRS,
@@ -16,9 +17,9 @@ import {
   pathKey,
   type CanonicalDirectoryRoot,
 } from "./directoryRoots.js";
-import { isGeminiDriveClient } from "./requestContext.js";
+import { hasFullDriveAccess } from "./requestContext.js";
 
-export type EffectiveRootSource = "static" | "owner_default" | "session" | "permanent";
+export type EffectiveRootSource = "static" | "owner_default" | "paired_client" | "session" | "permanent";
 
 export interface DirectoryGrantRecord extends CanonicalDirectoryRoot {
   id: string;
@@ -35,7 +36,7 @@ export interface DirectoryGrantStoreOptions {
   staticRoots?: CanonicalDirectoryRoot[];
   ownerUserId?: string;
   ownerRoots?: CanonicalDirectoryRoot[];
-  geminiDriveRoots?: CanonicalDirectoryRoot[];
+  fullDriveRoots?: CanonicalDirectoryRoot[];
 }
 
 interface DirectoryGrantFile {
@@ -137,7 +138,7 @@ export class DirectoryGrantStore {
   private readonly staticRoots: CanonicalDirectoryRoot[];
   private readonly ownerUserId: string;
   private readonly ownerRoots: CanonicalDirectoryRoot[];
-  private readonly geminiDriveRoots: CanonicalDirectoryRoot[];
+  private readonly fullDriveRoots: CanonicalDirectoryRoot[];
   private readonly session = new Map<string, CanonicalDirectoryRoot[]>();
   private permanent = new Map<string, DirectoryGrantRecord>();
 
@@ -147,7 +148,7 @@ export class DirectoryGrantStore {
     this.staticRoots = validateBatch(options.staticRoots ?? []);
     this.ownerUserId = options.ownerUserId ?? "";
     this.ownerRoots = validateBatch(options.ownerRoots ?? []);
-    this.geminiDriveRoots = validateBatch(options.geminiDriveRoots ?? []);
+    this.fullDriveRoots = validateBatch(options.fullDriveRoots ?? []);
     this.load();
   }
 
@@ -166,8 +167,9 @@ export class DirectoryGrantStore {
     append(this.staticRoots, "static");
     if (userId !== null && userId === this.ownerUserId) {
       append(this.ownerRoots, "owner_default");
-      if (isGeminiDriveClient(userId)) append(this.geminiDriveRoots, "owner_default");
     }
+    if (hasFullDriveAccess(userId)) append(this.fullDriveRoots,
+      ALL_PAIRED_CLIENTS_FULL_ACCESS ? "paired_client" : "owner_default");
     if (userId !== null) {
       append(this.session.get(userId) ?? [], "session");
       append(this.listForUser(userId), "permanent");
@@ -319,5 +321,5 @@ export const directoryGrantStore = new DirectoryGrantStore({
   staticRoots,
   ownerUserId: OWNER_USER_ID,
   ownerRoots,
-  geminiDriveRoots: GEMINI_ALL_DRIVES_CLIENT_ID ? getMountedDriveRoots() : [],
+  fullDriveRoots: ALL_PAIRED_CLIENTS_FULL_ACCESS || GEMINI_ALL_DRIVES_CLIENT_ID ? getMountedDriveRoots() : [],
 });

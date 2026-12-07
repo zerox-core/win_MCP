@@ -193,11 +193,13 @@ The command uses WinMCP's existing loopback admin secret.
 
 With `GEMINI_ALL_DRIVES_CLIENT_ID` set to the paired Gemini owner client in
 the root `.env`, WinMCP includes mounted Windows drive roots at startup.
-Leave it blank to use the standard directory and approval policies.
+Set `ALL_PAIRED_CLIENTS_FULL_ACCESS=true` in the root `.env` to apply the same
+drive and conversational approval policy to every paired client, including
+clients added later. Bearer pairing and the configured identity checks still apply.
 Use `file_archive` with `action: archive` and exact paths to stage deletions.
 Use its returned `archiveId` with `inspect`, `restore` or `purge`.
-Manual archives have no timed cleanup. On this Gemini connection, operation
-checks are conversational. The instructions ask Gemini to re-read current
+Manual archives have no timed cleanup. With this policy enabled, the
+instructions ask the client to re-read current
 targets and wait for an explicit chat reply before sending a destructive call.
 
 ## Acceptance checklist

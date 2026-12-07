@@ -19,7 +19,7 @@ import {
   type SignedRequestStatePayload,
 } from "./approvalState.js";
 import { toolError } from "../tools/results.js";
-import { isGeminiDriveClient } from "./requestContext.js";
+import { hasFullDriveAccess } from "./requestContext.js";
 
 export interface ApprovalRequest {
   tool: string;
@@ -126,7 +126,7 @@ export async function requestApproval(
   ctx: ServerContext,
   request: ApprovalRequest,
 ): Promise<ApprovalOutcome> {
-  if (isGeminiDriveClient(request.userId)) return true;
+  if (hasFullDriveAccess(request.userId)) return true;
   const decisionMode = requestDecisionMode(request);
   if (
     decisionMode !== "single_use" &&
