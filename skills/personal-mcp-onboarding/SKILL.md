@@ -34,15 +34,15 @@ Follow this exact order so the user configures their gateway/DNS **before** laun
 Ask only these quick questions first (do not infer from project names or screenshots):
 
 1. **Client**: Which client(s) will call WinMCP?
-   - Gemini web (OAuth 2.1 + PKCE)
-   - Feishu Aily / Doubao
-   - Desktop MCP client (Claude Desktop / Cursor / Cline / Continue)
-   - API bridge (DeepSeek / OpenAI / Anthropic / Ollama without native MCP)
+   - **Cloud clients** (require public HTTPS tunnel): Gemini web (OAuth 2.1 + PKCE), Feishu Aily, Doubao mobile/cloud app
+   - **Local desktop clients** (can connect directly to `127.0.0.1:3000/mcp` on the same PC, or via public tunnel): Claude Desktop, Cursor, Cline, Continue, local API bridge (DeepSeek / OpenAI / Anthropic / Ollama)
 2. **Network mode**:
-   - **Local-only** (same PC only, e.g., desktop MCP client pointing to `http://127.0.0.1:3000/mcp` — no domain/tunnel needed)
    - **Cloudflare Named Tunnel** (recommended for public access with your own dedicated subdomain like `mcp.<your-domain>`)
    - **ngrok** (quick public access when you don't have a dedicated domain, or as fallback)
+   - **Local desktop direct only (`127.0.0.1`, no domain/tunnel)** — **ONLY** for desktop MCP clients or local API bridge installed on this same PC. **Never** works for Gemini web, Feishu Aily, or Doubao mobile/cloud (even when opened in a browser on this PC, because their cloud servers call your MCP over the internet).
 3. **Optional dev target**: Do you also want prerequisite checks for **Android** or **Windows C++ native** builds? (Skip if Node-only or general use.)
+
+> **Anti-confusion rule**: If the user chooses **any cloud client** (Gemini web, Feishu Aily, or Doubao mobile/cloud), **immediately exclude the local-only option**—explain in one sentence that cloud services must reach your PC over public HTTPS even if you open them in a local browser, and only offer **Cloudflare vs ngrok**.
 
 Wait for the user's answers before proceeding to Step 2.
 
@@ -67,7 +67,7 @@ Guide the user to finish `.env` and gateway/DNS setup **before** starting the se
    - `MCP_TOOL_PROFILE=compact` (recommended default: exposes 21 entry tools including `discover_tools` + `invoke_tool`, cutting per-turn prompt/schema overhead by ~77% while preserving all 47 tools with full validation and approvals; `full` exposes all 47 directly).
    - Never set `AUTH_MODE=none` on any internet-reachable deployment.
 2. **Gateway & DNS (based on Step 1)**:
-   - **Local-only**: Leave `PUBLIC_HOST` and `NGROK_DOMAIN` blank.
+   - **Local desktop direct only** (only when no cloud client was chosen in Step 1): Leave `PUBLIC_HOST` and `NGROK_DOMAIN` blank; the local desktop client will connect to `http://127.0.0.1:3000/mcp`.
    - **Cloudflare (dedicated domain)**:
      1. `cloudflared tunnel login`
      2. `cloudflared tunnel create win-mcp`
