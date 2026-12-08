@@ -64,6 +64,13 @@ const BRIDGE_ENV_FILE = path.join(OAUTH_DIR, ".env.oauth-bridge-prod");
  * file whose disclosure cannot be undone.
  */
 const ENUM_LABELS = {
+  MCP_TOOL_PROFILE: {
+    label: "工具注入模式",
+    kind: "enum",
+    enum: ["compact", "full"],
+    group: "身份与访问",
+    help: "compact：仅常驻高频核心工具，其余经 discover_tools/invoke_tool 按需展开（省约 77% 额度）；full：全量直接暴露。",
+  },
   AUTH_MODE: { header: "请求头身份", pin: "PIN 会话", none: "不校验（仅本机）" },
   OWNER_COMMAND_POLICY: { approval: "每次审批", direct: "机主免审" },
   GIT_COMMAND_POLICY: { approval: "每次审批", soft_owner: "机主只读免审" },
@@ -566,6 +573,21 @@ function readDaemonLogs(limit = 28) {
     }
   }
   return { source: null, lines: [] };
+}
+
+const BROWSER_BRIDGE_PORT = Number(process.env.BROWSER_BRIDGE_PORT || 9334);
+async function probeBrowserBridge() {
+  const result = await probe(BROWSER_BRIDGE_PORT, "/health");
+  if (!result.ok) return { reachable: false, latencyMs: result.latencyMs, profiles: [], detail: "未启动或未连接扩展" };
+  try {
+    const parsed = JSON.parse(result.body);
+    const profiles = Array.isArray(parsed.profiles) ? parsed.profiles : [];
+    const names = profiles.map((p) => p.email || p.profile).filter(Boolean);
+    const detail = profiles.length > 0 ? `${profiles.length} 个 Chrome 已连: ${names.join(", ")}` : "桥接在线，等待 Chrome 扩展连接";
+    return { reachable: true, latencyMs: result.latencyMs, profiles, detail };
+  } catch {
+    return { reachable: true, latencyMs: result.latencyMs, profiles: [], detail: "桥接在线" };
+  }
 }
 
 async function probeMcpHealth() {
@@ -1371,11 +1393,12 @@ async function handleApi(req, res, pathname) {
       };
     });
     const effectivePublicHost = (values.PUBLIC_HOST || values.NGROK_DOMAIN || "").trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
-    const [mcp, auth, bridge, tunnel] = await Promise.all([
+    const [mcp, auth, bridge, tunnel, browserBridge] = await Promise.all([
       probeMcpHealth(),
       probe(AUTH_PORT, "/health"),
       probe(BRIDGE_PORT, "/health"),
       probe(TUNNEL_METRICS_PORT, "/ready"),
+      probeBrowserBridge(),
     ]);
     sendJson(res, 200, {
       ok: true,
@@ -1387,7 +1410,10 @@ async function handleApi(req, res, pathname) {
         { name: "OAuth 授权服务", port: AUTH_PORT, reachable: auth.ok, latencyMs: auth.latencyMs },
         { name: "OAuth 桥接", port: BRIDGE_PORT, reachable: bridge.ok, latencyMs: bridge.latencyMs },
         { name: "公网隧道", port: TUNNEL_METRICS_PORT, reachable: tunnel.ok, latencyMs: tunnel.latencyMs },
+        { name: "浏览器桥", port: BROWSER_BRIDGE_PORT, reachable: browserBridge.reachable, latencyMs: browserBridge.latencyMs, detail: browserBridge.detail },
       ],
+      toolProfile: (values.MCP_TOOL_PROFILE || "full").trim().toLowerCase() === "compact" ? "compact" : "full",
+      browserBridge: { port: BROWSER_BRIDGE_PORT, reachable: browserBridge.reachable, profiles: browserBridge.profiles },
       monitor: {
         checkedAt: new Date().toISOString(),
         tunnelPort: TUNNEL_METRICS_PORT,

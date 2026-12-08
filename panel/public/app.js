@@ -362,6 +362,7 @@ const SVC_DESCS = {
   "OAuth 授权服务": "PKCE S256 · AS_OWNER_PIN",
   "OAuth 桥接": "mcp:full 令牌内省代理",
   "公网隧道": "Cloudflare /ready 探活",
+  "浏览器桥": "Chrome 扩展控制桥接",
 };
 
 function renderOverview(data) {
@@ -384,7 +385,7 @@ function renderOverview(data) {
 
   const nodes = services.map((s) => ({
     name: s.name,
-    desc: SVC_DESCS[s.name] || "本地服务",
+    desc: s.detail || SVC_DESCS[s.name] || "本地服务",
     port: `127.0.0.1:${s.port}`,
     up: Boolean(s.reachable),
     ms: s.reachable ? (typeof s.latencyMs === "number" ? `${s.latencyMs}ms` : "OK") : "离线",
@@ -402,7 +403,9 @@ function renderOverview(data) {
   const txt = el("sys-text");
   if (upCount === nodes.length) {
     chip.className = "status-chip";
-    txt.textContent = `${upCount}/${nodes.length} 在线 · 44 工具`;
+    const modeTag = data.toolProfile === "compact" ? "compact" : "full";
+    const toolLabel = typeof mcpSvc?.toolCount === "number" ? `${mcpSvc.toolCount} 工具 (${modeTag})` : modeTag;
+    txt.textContent = `${upCount}/${nodes.length} 在线 · ${toolLabel}`;
   } else if (mcpSvc?.reachable) {
     chip.className = "status-chip warn";
     txt.textContent = `${upCount}/${nodes.length} 部分离线`;
@@ -429,6 +432,7 @@ function renderOverview(data) {
   const levelLabel = (data.permissions?.levels || []).find((l) => l.id === data.permissions?.active)?.label;
   el("kv-grid").innerHTML = `
     <div class="kv-item"><span class="kv-k">权限档位</span><span class="kv-v ${levelLabel ? "" : "muted"}">${escapeHtml(levelLabel || "自定义")}</span></div>
+    <div class="kv-item"><span class="kv-k">工具模式</span><span class="kv-v">${envVal("MCP_TOOL_PROFILE", "full") === "compact" ? "compact（省额度）" : "full（全量）"}</span></div>
     <div class="kv-item"><span class="kv-k">认证模式</span><span class="kv-v">${escapeHtml(envVal("AUTH_MODE", "header"))}</span></div>
     <div class="kv-item"><span class="kv-k">命令策略</span><span class="kv-v">${envVal("OWNER_COMMAND_POLICY") === "direct" ? "机主免审" : "每次审批"}</span></div>
     <div class="kv-item"><span class="kv-k">读取上限 / 超时</span><span class="kv-v">${readMb}MB · ${timeoutS}s</span></div>

@@ -121,6 +121,7 @@ import { ArtifactUploadService } from "./artifacts/uploads.js";
 import { TextTransferService } from "./textTransfers/service.js";
 import { registerTextTransferTool } from "./tools/textTransfer.js";
 import { createProfiledRegistrar, resolveToolProfileMode } from "./tools/toolProfile.js";
+import { getPreviewMedia } from "./tools/mediaPreview.js";
 import { formatLocalCliHint, loadLocalCliRegistry } from "./config/localClis.js";
 
 const BASE_TOOL_NAMES = [
@@ -544,6 +545,19 @@ app.all(MCP_ENDPOINT, async (req: Request, res: Response) => {
 // full tool inventory, auth mode, and policy names tells a scanner exactly what
 // this host can do. Callers presenting a valid Bearer credential get the full
 // diagnostics, so monitoring and troubleshooting both keep working.
+
+app.get("/media/:token.png", (req: Request, res: Response) => {
+  const token = String(req.params.token ?? "");
+  const entry = getPreviewMedia(token);
+  if (!entry) {
+    res.status(404).json({ error: "not_found_or_expired" });
+    return;
+  }
+  res.setHeader("Content-Type", entry.mimeType);
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.status(200).send(entry.bytes);
+});
 
 app.get("/health", (req: Request, res: Response) => {
   const token = extractToken(req.headers.authorization);

@@ -604,6 +604,19 @@ export function createServer(settings) {
           resource: settings.resource.href,
         });
       }
+      if (req.method === "GET" && /^\/media\/[a-f0-9]{64}\.png$/.test(p)) {
+        const upstreamMediaUrl = new URL(p, settings.upstream.origin);
+        const up = await fetch(upstreamMediaUrl, { method: "GET" });
+        const buf = Buffer.from(await up.arrayBuffer());
+        res.writeHead(up.status, {
+          "content-type": up.headers.get("content-type") || "application/octet-stream",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "content-length": buf.length,
+        });
+        res.end(buf);
+        return;
+      }
       if (p === "/mcp") {
         return handleMcp(req, res);
       }

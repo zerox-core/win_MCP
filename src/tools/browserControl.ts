@@ -7,6 +7,7 @@ import { authorizeOwnerToolCall } from "../security/toolAccess.js";
 import { runTool } from "./registry.js";
 import { toolError, toolJson } from "./results.js";
 import { resolvePathsGuardAndAuthorize } from "./helpers.js";
+import { buildPreviewUrl, storePreviewMedia } from "./mediaPreview.js";
 
 export interface BrowserBridgeSettings {
   port: number;
@@ -355,6 +356,8 @@ export async function executeBrowserControl(
         if (args.action === "screenshot" && data && typeof data === "object" && "base64" in data) {
           const shot = data as { base64: string; url?: string; tabId?: number };
           const bytes = Buffer.from(shot.base64, "base64");
+          const preview = storePreviewMedia(bytes, "image/png");
+          const previewUrl = buildPreviewUrl(preview.path);
           if (validatedSavePath) {
             fs.mkdirSync(path.dirname(validatedSavePath), { recursive: true });
             fs.writeFileSync(validatedSavePath, bytes);
@@ -362,6 +365,8 @@ export async function executeBrowserControl(
               ok: true,
               action: "screenshot",
               savedPath: validatedSavePath,
+              previewUrl,
+              previewExpiresInSec: preview.expiresInSec,
               bytes: bytes.length,
               url: shot.url,
               tabId: shot.tabId,
@@ -374,6 +379,8 @@ export async function executeBrowserControl(
                 text: JSON.stringify({
                   ok: true,
                   action: "screenshot",
+                  previewUrl,
+                  previewExpiresInSec: preview.expiresInSec,
                   bytes: bytes.length,
                   url: shot.url,
                   tabId: shot.tabId,
@@ -403,7 +410,8 @@ export function registerBrowserControlTool(server: McpServer): void {
       description:
         "Owner-only live Chrome control via WinMCP Browser Bridge (127.0.0.1:9334). " +
         "Call 'profiles'/'tabs' first, then pass tabId (and profile if multiple). " +
-        "navigate without tabId always opens a new background tab in the 'WinMCP' group (never overwrites the current tab); pass tabId to reuse a tab, or background=false to focus it.",
+        "navigate without tabId always opens a new background tab in the 'WinMCP' group (never overwrites the current tab); pass tabId to reuse a tab, or background=false to focus it. " +
+        "screenshot returns a 5-min previewUrl you can include as a clickable link in chat.",
       inputSchema: {
         action: z.enum(BROWSER_ACTIONS),
         profile: z.string().min(1).max(128).optional().describe("Profile label from 'profiles'."),
