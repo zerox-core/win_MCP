@@ -1,103 +1,141 @@
 ---
 name: personal-mcp-onboarding
-description: Teach an individual developer to independently install and use this local MCP on their own Windows computer. Use when asked about personal-device setup, the local Command Panel (http://127.0.0.1:3101/), Cloudflare or ngrok tunnel selection and configuration, connecting Gemini web via OAuth 2.1 + PKCE (oauth-prod), Aily or Doubao chat clients, desktop MCP clients (Claude Desktop, Cline, Cursor, Continue), running the API bridge for models without MCP support (DeepSeek/OpenAI/Anthropic/Ollama), separate-device security, or Android and Windows development prerequisites. Inspect relevant local state first, then provide manual guidance only; never create accounts, enter secrets, install software, or change machine configuration without a separate explicit request.
+description: Interactive, step-by-step onboarding wizard that teaches an individual developer to install, configure, and connect this local MCP on their own Windows computer. Use whenever a user clones the repo and asks to be guided through setup, or asks about the local Command Panel (http://127.0.0.1:3101/), Cloudflare or ngrok gateway/DNS setup, connecting Gemini web via OAuth 2.1 + PKCE (oauth-prod), Aily or Doubao chat clients, desktop MCP clients (Claude Desktop, Cline, Cursor, Continue), the API bridge (DeepSeek/OpenAI/Anthropic/Ollama), MCP_TOOL_PROFILE (compact vs full), local CLI registration (config/local-clis.json), browser bridge (9334), separate-device security, or Android/Windows dev prerequisites. Inspect relevant local state first and advance strictly one step at a time; never create accounts, enter secrets, install software, or change machine configuration without a separate explicit request.
 ---
 
-# Personal MCP Onboarding
+# Personal MCP Onboarding (Interactive Step-by-Step Wizard)
 
-Guide one developer through running this repository on their own Windows computer and connecting
-a client to it. Match the user's language. Keep the guidance manual and detection-first.
+Guide one developer through setting up and connecting this repository on their own Windows computer. Match the user's language.
 
-## Safety boundary
+## Core Interaction Rule: One Step at a Time
 
-- Never create an ngrok account, enter a token, write `.env`, install software, alter environment variables, start a tunnel, or change client configuration unless the user separately asks to perform that action.
-- Never display, repeat, place in a document, or put in a command a real `MCP_AUTH_TOKEN`, client key, ngrok authtoken, owner ID, endpoint, or user directory.
-- Treat every device as independent. Do not reuse or share `.env`, tokens, ngrok URLs, allowed directories, or owner identities between computers.
-- Explain that source code may be shared through Git; credentials, local build output, and personal machine paths may not.
+**Never dump the entire setup manual in a single reply.** Treat this as a live, interactive 6-step wizard:
 
-## Workflow
+1. Show a short progress header such as `[步骤 1/6：确定客户端与网络模式]`.
+2. Do **only** the detection, questions, or manual instructions needed for the **current step**.
+3. End the turn with one clear verification check or question, and **wait for the user's confirmation/output** before advancing to the next step.
+4. Only skip ahead if the user explicitly says they already finished earlier steps.
 
-1. Ask two questions before detection or setup guidance: **Which client will call this MCP — Feishu Aily / Doubao, Gemini web (OAuth 2.1), a desktop MCP client, or the API bridge?** and **Which public transport do you want: Cloudflare or ngrok?** Do not infer either answer from a project name, an existing URL, or a screenshot.
-2. Route the response from those answers. All three clients share one server, so the server steps are identical; only the client step differs.
-3. Identify the target: base Node project, Android project, Windows native project, or a combination.
-4. Inspect only prerequisites relevant to the target and chosen transport. Prefer the repository's environment-inspection capability when available; otherwise use read-only checks. Mark each item **ready**, **missing**, **misconfigured**, or **not checked**.
-5. Give manual steps in this order: clone the repository, run `setup-winmcp.bat` (or make a local `.env` manually), install missing prerequisites, **configure the user's own gateway condition first (`PUBLIC_HOST` for Cloudflare or `NGROK_DOMAIN` for ngrok, or leave blank for local-only) and start the chosen transport**, launch the local MCP stack, **then** open the loopback Command Panel (`http://127.0.0.1:3101/`) to verify the 5-node topology and pair a client (so the dynamically generated Chat prompt or Config JSON automatically carries their real gateway URL), configure the client, and verify health and tool discovery.
-6. Tell the user to create a new client entry, verify `ping` and tool discovery, then disable the prior same-purpose entry. Never recommend two active same-purpose entries because duplicate tool inventories make routing ambiguous.
-7. Put all machine-changing commands under **Optional manual action**. Do not run them yourself until the user explicitly requests it.
-8. Finish with a compact verification checklist and the next safe action.
+## Safety Boundary
 
-## Pairing & Local Command Panel (shared by every client)
+- Never create a Cloudflare/ngrok account, enter a token, write `.env`, install software, alter environment variables, start a tunnel, or change client configuration unless the user explicitly asks you to perform that action.
+- Never display, repeat, place in a document, or put in a command a real `MCP_AUTH_TOKEN`, client key, ngrok authtoken, `AS_OWNER_PIN`, `AS_JWT_SECRET`, bridge token, owner ID, personal endpoint, or private user directory.
+- Treat every device as independent. Never reuse or share `.env`, tokens, tunnel credentials, allowed directories, or owner identities between computers.
+- Source code may be shared through Git; credentials, `.env` files, approval data, local build output, and personal machine paths may not.
 
-Prefer guiding the user to `http://127.0.0.1:3101/` (the loopback-only **WinMCP Command Panel**) to inspect the 5-node optical topology, view redacted logs/OAuth audit events, and generate either a **dynamic environment-backed chat prompt** (Aily / Doubao / generic agent) or a **JSON config** (Claude Desktop / Cursor / Cline). For CLI-only pairing:
+---
 
-The server mints a permanent per-install client key on first start and prints a one-time pairing
-code. Tell the user to redeem the code for their own key:
+## 6-Step Interactive Walkthrough
+
+Follow this exact order so the user configures their gateway/DNS **before** launching the local stack and Command Panel (avoiding confusion when the panel opens with an empty domain):
+
+### Step 1/6 — Confirm Client, Network Mode & Target Stack
+
+Ask only these quick questions first (do not infer from project names or screenshots):
+
+1. **Client**: Which client(s) will call WinMCP?
+   - Gemini web (OAuth 2.1 + PKCE)
+   - Feishu Aily / Doubao
+   - Desktop MCP client (Claude Desktop / Cursor / Cline / Continue)
+   - API bridge (DeepSeek / OpenAI / Anthropic / Ollama without native MCP)
+2. **Network mode**:
+   - **Local-only** (same PC only, e.g., desktop MCP client pointing to `http://127.0.0.1:3000/mcp` — no domain/tunnel needed)
+   - **Cloudflare Named Tunnel** (recommended for public access with your own dedicated subdomain like `mcp.<your-domain>`)
+   - **ngrok** (quick public access when you don't have a dedicated domain, or as fallback)
+3. **Optional dev target**: Do you also want prerequisite checks for **Android** or **Windows C++ native** builds? (Skip if Node-only or general use.)
+
+Wait for the user's answers before proceeding to Step 2.
+
+### Step 2/6 — Read-Only Environment Check
+
+Inspect only prerequisites relevant to the user's Step 1 answers (prefer the repo's environment-inspection capability or read-only commands). Present a compact status table marking each item **ready**, **missing**, **misconfigured**, or **not checked**:
+
+- **Base**: Node.js, npm (and pnpm if Node target), Git, `node_modules` / `dist` build state.
+- **Public transport (only if chosen)**: `cloudflared` binary (Cloudflare) or `ngrok` binary (ngrok).
+- **Android (only if chosen)**: Android Studio, `ANDROID_HOME` / `ANDROID_SDK_ROOT`, compatible JDK, platform-tools (`adb`), Gradle wrapper.
+- **Windows native (only if chosen)**: Visual Studio / Build Tools with "Desktop development with C++", MSVC, Windows SDK, CMake.
+
+If anything is missing, give the official install method + one safe verification command (put machine-changing commands under **Optional manual action**), and wait until prerequisites are ready before Step 3.
+
+### Step 3/6 — Configure Gateway/DNS & `.env` First
+
+Guide the user to finish `.env` and gateway/DNS setup **before** starting the server so the Command Panel automatically shows their real domain on first open:
+
+1. **Base `.env`**: Run `setup-winmcp.bat` (or copy `.env.example` to `.env` manually) and set:
+   - `ALLOWED_DIRS`: only the user's own project root(s) (never a whole drive).
+   - `OWNER_USER_ID`: e.g., `owner`.
+   - `MCP_TOOL_PROFILE=compact` (recommended default: exposes 21 entry tools including `discover_tools` + `invoke_tool`, cutting per-turn prompt/schema overhead by ~77% while preserving all 47 tools with full validation and approvals; `full` exposes all 47 directly).
+   - Never set `AUTH_MODE=none` on any internet-reachable deployment.
+2. **Gateway & DNS (based on Step 1)**:
+   - **Local-only**: Leave `PUBLIC_HOST` and `NGROK_DOMAIN` blank.
+   - **Cloudflare (dedicated domain)**:
+     1. `cloudflared tunnel login`
+     2. `cloudflared tunnel create win-mcp`
+     3. `cloudflared tunnel route dns win-mcp mcp.<your-domain>`
+     4. Configure `%USERPROFILE%\.cloudflared\config.yml`:
+        - For **Gemini web (OAuth 2.1)**: route `/mcp` and `/.well-known/oauth-protected-resource` to `http://127.0.0.1:3020`, and `/authorize`, `/token`, `/revoke`, `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration` to `http://127.0.0.1:3012`. **Never expose `/introspect` publicly.**
+        - For **direct MCP clients only (Aily / Doubao / Desktop)**: route to `http://127.0.0.1:3000`.
+     5. Set `PUBLIC_HOST=mcp.<your-domain>` (bare hostname, no `https://` or `/mcp`) in `.env`.
+     6. If using **Gemini web**, also create `oauth-prod/.env.oauth-as-prod` and `oauth-prod/.env.oauth-bridge-prod` per `oauth-prod/README.md`, and **set your own `AS_OWNER_PIN` (min 8 chars)** — clarify this PIN is chosen by the user at setup time, not a random one-time code.
+   - **ngrok**: Add your personal ngrok authtoken locally and set `NGROK_DOMAIN` in `.env` (note free ngrok domains can change after restart).
+
+Confirm `.env` (and tunnel/DNS config if public) is saved before Step 4.
+
+### Step 4/6 — Start Services & Verify Command Panel (`http://127.0.0.1:3101/`)
+
+1. If using a public tunnel, start it first (e.g. `.\scripts\start-cf-mcp.ps1` or `.\scripts\start-ngrok.ps1`).
+2. Start the local MCP stack (`start-winmcp.bat`, or `npm run build && npm start`).
+3. Open the loopback-only **WinMCP Command Panel** at `http://127.0.0.1:3101/` and verify:
+   - **6-node topology**: `MCP 服务` / `OAuth 授权` / `OAuth 桥接` / `公网隧道` / `公网网关` (shows the real domain configured in Step 3) / `浏览器桥 (9334)` (optional, offline until Chrome extension connects).
+   - **Live tool badge**: shows current exposed tool count and `compact` / `full` mode.
+   - **Local health check**: `Invoke-RestMethod http://127.0.0.1:3000/health` returns `status: ok`.
+
+Wait until the panel and health check are green before Step 5.
+
+### Step 5/6 — Pair & Connect the Chosen Client
+
+Give **only** the section matching the user's Step 1 client (use placeholders only, never real secrets):
+
+- Prefer the panel's **接入引导** tab (`http://127.0.0.1:3101/`), which automatically fills their real gateway URL into ready-to-copy Chat prompts, Desktop JSON, or Gemini OAuth account entries.
+- Verify connection:
+  1. Server auth check: `curl -H "Authorization: Bearer <clientKey>" https://<host>/health` — full diagnostics JSON means the key is valid; a 4-field liveness response means the key is wrong.
+  2. Client test: call `ping` and verify tool discovery (in `compact` mode, clients see 21 entry tools and can call `discover_tools` / `invoke_tool` for all 28 specialized tools).
+  3. Remind the user to disable any prior same-purpose MCP entry once the new one works (two active duplicate entries cause ambiguous tool routing).
+
+Wait for client verification before Step 6.
+
+### Step 6/6 — Optional Power-User Features & Wrap-Up
+
+Briefly ask if they want to enable any optional features (skip any they don't need):
+
+1. **Tool profile (`MCP_TOOL_PROFILE`)**: Switch between `compact` (default, ~77% smaller schema) and `full` (all 47 tools direct) anytime in the panel's `.env 配置` tab.
+2. **Local CLI registration (`config/local-clis.json`)**: Register local CLIs (`codex`, `claude`, `agy`, etc.) to run long-running commands via `execute_command(background=true)` + `command_task` polling.
+3. **Browser Bridge (`browser_control`, port `9334`)**: If using the local Chrome bridge extension (kept locally under `browser-bridge/`, not tracked in Git), load it in Chrome so the panel's `浏览器桥 (9334)` card shows connected Chrome profile emails and screenshots return 5-minute signed `previewUrl` links.
+
+Finish with a compact verification summary and remind them of device independence and secret hygiene.
+
+---
+
+## Client Connection Reference (Use Only the Matching Section in Step 5)
+
+### CLI Pairing (if not using the Command Panel)
+
+On first start, the server mints a permanent per-install client key and prints a one-time pairing code:
 
 ```text
 POST http://127.0.0.1:3000/pair   {"code":"<the printed code>","label":"<device name>"}
 ```
 
-The returned `clientKey` is what every client uses as its Bearer credential. It survives restarts,
-so a client is configured once. Each pairing creates a **separate revocable client**; never tell
-users to share one key between devices. Never display a real key.
+Each pairing creates a separate revocable `clientKey` (stored as SHA-256 hash only). Never share one key across devices. To add another device without restarting, the owner can call `manage_clients` with `action: "issue_code"`.
 
-If the user lost the code or wants to add a device without restarting, the owner can issue a new
-one from chat with `manage_clients` action `issue_code`.
+### Gemini 网页版（OAuth 2.1 + PKCE）
 
-## Detection checklist
-
-### Base setup
-
-Check only what is needed and report versions or paths only when they are not sensitive:
-
-- Node.js, npm and pnpm when the target is a Node project;
-- Git;
-- repository dependencies and build state when the repository is present;
-- local MCP health endpoint and port 3000 only after the user has started it;
-- cloudflared executable and named-tunnel service only when the user chose Cloudflare with a dedicated domain;
-- ngrok executable and an active tunnel only when the user chose ngrok.
-
-For a missing item, provide the official product name, the expected result, and a post-install verification command. Do not automate downloads or account registration.
-
-### Android setup
-
-For an Android project, additionally check Android Studio, `ANDROID_HOME` or `ANDROID_SDK_ROOT`, a JDK compatible with the project, Android SDK platform tools and `adb`, the project Gradle wrapper, and a connected device only when the user wants device testing.
-
-When an Android prerequisite is missing, explain the manual Android Studio SDK Manager setting or environment variable to configure, then give one safe verification command such as `adb version` or `./gradlew --version`.
-
-### Windows native setup
-
-For a Windows native project, additionally check Visual Studio Build Tools or Visual Studio with the Desktop development with C++ workload, MSVC, a Windows SDK, CMake when the project uses it, and the project's build entry point.
-
-Explain the required workload and verification command, but do not invoke an installer or change the machine automatically.
-
-## Manual connection guidance
-
-All three clients use the same server and the same `clientKey`. Give only placeholders.
-
-### Shared server configuration
-
-Tell the user to copy `.env.example` to a local `.env` and fill `ALLOWED_DIRS` (their own project
-roots only), `OWNER_USER_ID`, and `AUTH_PIN`. `MCP_AUTH_TOKEN` is optional. They must not set
-`AUTH_MODE=none` in any deployment reachable from the internet.
-
-### Cloudflare
-
-Only when the user chose Cloudflare and confirmed a dedicated MCP domain, tell
-them to use their own Cloudflare account and a named tunnel. The local tunnel
-configuration must point only to the local MCP port; the public hostname should
-be a dedicated hostname such as `mcp.<the-user's-domain>`. Explain that login
-credentials, certificate files, tunnel JSON, and tunnel IDs are local secrets
-and must never be committed, pasted into a client, or shared between devices.
-Set `PUBLIC_HOST` to the bare hostname, no scheme or path.
-
-### ngrok
-
-Tell the user to create their own ngrok account, install ngrok, add their own authtoken locally, and expose the locally running MCP port. They must copy the resulting personal HTTPS endpoint and append the repository's MCP path. Explain that a free ngrok domain can change after a restart, so the client endpoint must be updated when it changes.
+- Open `http://127.0.0.1:3101/` → **Gemini 账号** card, enter `client_id` and Gemini's exact `redirect_uri`, save and restart the channel (the panel updates both `oauth-prod/.env.oauth-as-prod` and `oauth-prod/.env.oauth-bridge-prod` together).
+- In Gemini web's custom MCP dialog, enter `https://<your-public-hostname>/mcp` and the registered `client_id` (public PKCE client — leave client secret blank).
+- Approve in the WinMCP OAuth page using your own `AS_OWNER_PIN`.
+- For multiple Google accounts, register one `client_id` + `redirect_uri` pair per account in the panel (they share the same `/mcp` URL and `AS_OWNER_PIN`).
 
 ### Aily
-
-Give only these placeholders:
 
 ```text
 MCP endpoint: https://<the-user's-public-hostname>/mcp
@@ -105,23 +143,9 @@ Authorization: Bearer <the-user's-own-clientKey>
 x-aily-user: <the-user's-own-OWNER_USER_ID>
 ```
 
-State explicitly: `Bearer ` plus the key belongs in the actual request-header input value. A display
-name or description field is only explanatory text and does not send the authorization value.
-
-For a personal MCP restricted to its owner, tell the user to configure `Authorization` as a fixed
-request header value so Aily can discover the server tools during registration.
-
-### Gemini 网页版（OAuth 2.1 + PKCE）
-
-Gemini web connects through `oauth-prod/auth-server-prod.mjs` (`127.0.0.1:3012`) and `oauth-prod/bridge-prod.mjs` (`127.0.0.1:3020`):
-
-- Tell the user to create `oauth-prod/.env.oauth-as-prod` and `oauth-prod/.env.oauth-bridge-prod` following `oauth-prod/README.md`, and **set their own `AS_OWNER_PIN` (min 8 chars)** — clarify that this PIN is user-configured at deployment time, not a random one-time code, and can be checked in `oauth-prod/.env.oauth-as-prod`.
-- Route public paths `/mcp` and `/.well-known/oauth-protected-resource` to `127.0.0.1:3020`, and `/authorize`, `/token`, `/revoke`, `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration` to `127.0.0.1:3012`. **Never expose `/introspect` publicly.**
-- In Gemini web's custom MCP dialog, enter `https://<the-user's-public-hostname>/mcp` and the pre-registered `AS_GEMINI_CLIENT_ID` (leave client secret blank — it is a public PKCE client), copy Gemini's exact redirect URI into `AS_GEMINI_REDIRECT_URI`, then approve in the browser using `AS_OWNER_PIN`.
+`Authorization` and `x-aily-user` must go in the actual request-header fields (not display name/description). Set `Authorization` as a fixed header value so Aily can discover tools during registration.
 
 ### 豆包（桌面客户端 / 手机 App 智能体连接器）
-
-在豆包的「新建自定义连接器」或移动端「添加 MCP」中，按以下表单填入：
 
 ```text
 服务器名称:     win_mcp
@@ -132,23 +156,15 @@ Gemini web connects through `oauth-prod/auth-server-prod.mjs` (`127.0.0.1:3012`)
   x-aily-user:   <你的OWNER_USER_ID，默认owner>
 ```
 
-> **注意网络模式差异**：
-> 1. 如果是**纯对话/云端大模型/手机版豆包**：必须填写公网域名（如 Cloudflare Tunnel 域名），因为云端 LLM 必须经由公网回访你的电脑。
-> 2. 如果是**同一台电脑上的桌面端本地连接器**：可直接填写 `http://127.0.0.1:3000/mcp`。
+- 云端对话 / 手机 App 必须填公网域名；同一台电脑上的本地桌面连接器可直接填 `http://127.0.0.1:3000/mcp`。
+- 可选一键测试提示词：
+  ```text
+  【系统提示：本地环境已启动 win_MCP 工具服务】
+  1. 请先调用 ping 工具确认与服务端的通信连通。
+  2. 随后向我汇报当前已连接的工具列表。
+  ```
 
-### 针对云端大模型用户的“一键复制粘贴引导提示词”
-如果用户使用的是普通云端对话大模型，且不知道如何开启连接或测试，提供一段直接复制发给 AI 的引导话术：
-```text
-【系统提示：本地环境已启动 win_MCP 工具服务】
-你现在可以使用连接器中配置的本地 Windows 工具能力。
-1. 请先调用 ping 工具确认与服务端的通信连通。
-2. 随后向我汇报当前已连接的工具列表。
-3. 当我提出操作文件、执行命令或查看项目时，请直接调用对应的工具函数执行并向我汇报结果。
-```
-
-### Desktop MCP client (Claude Desktop, Cline, Cursor, Continue)
-
-No code is needed. Give this JSON shape and tell them to put it where their client expects it:
+### Desktop MCP Client (Claude Desktop, Cline, Cursor, Continue)
 
 ```json
 {
@@ -161,20 +177,11 @@ No code is needed. Give this JSON shape and tell them to put it where their clie
 }
 ```
 
-For Claude Desktop the file is `%APPDATA%\Claude\claude_desktop_config.json`, and the app must be
-fully quit (including the tray icon) before it reloads. For Cline/Continue/Cursor, guide them to
-the client's remote/HTTP MCP settings and the same URL plus header.
+For local-only mode, use `http://127.0.0.1:3000/mcp`. For Claude Desktop, edit `%APPDATA%\Claude\claude_desktop_config.json` and fully quit (including tray icon) before reopening.
 
-Note that these clients support MCP approval forms, so writes and commands will show a confirmation
-prompt in the client, which is the intended behaviour.
+### API Bridge (Models Without MCP Support)
 
-### API bridge (models without MCP support)
-
-Use this only when the user has a model API key but no MCP-capable client. Explain the architecture
-in one line: **the hosted model cannot issue HTTP requests, so the bridge process executes the
-tool calls the model asks for.**
-
-The bridge is built in and needs no extra dependency. Give these variables as placeholders:
+The hosted model cannot issue HTTP requests directly, so the built-in bridge process executes tool calls locally:
 
 ```text
 MCP_BRIDGE_URL        https://<the-user's-public-hostname>/mcp
@@ -184,69 +191,11 @@ MCP_BRIDGE_MODEL      <model id>
 MCP_BRIDGE_API_KEY    <the-user's-own model API key>
 ```
 
-Run `npm run bridge -- "their instruction"`, or `npm run bridge` with no instruction for an
-interactive session. For any provider that speaks the OpenAI `/chat/completions` shape (Qwen, Kimi,
-Zhipu, Groq, OpenRouter, vLLM, Ollama, LM Studio), use `openai-compatible` plus their own
-`MCP_BRIDGE_BASE_URL`.
+Run `npm run bridge -- "<instruction>"` or `npm run bridge` for interactive mode. For OpenAI-compatible providers (Qwen, Kimi, Zhipu, Groq, OpenRouter, vLLM, Ollama, LM Studio), set `MCP_BRIDGE_PROVIDER=openai-compatible` plus `MCP_BRIDGE_BASE_URL`. Recommend `MCP_BRIDGE_SCOPE` whenever `ALLOWED_DIRS` covers more than one project (note it disables `execute_command` unless `MCP_BRIDGE_SCOPE_ALLOW_EXEC=1`).
 
-Warn explicitly about approvals: the bridge asks in the terminal for every write and command.
-Setting `MCP_BRIDGE_APPROVE` to `allow_once` or above skips that confirmation, so it is only
-appropriate with a narrowly scoped `ALLOWED_DIRS`. Without a terminal the bridge denies by default.
+---
 
-Also warn that hosted models are an external input source: they can drive `execute_command`, so a
-prompt-injection payload in a file or web page the model reads could attempt actions. The four
-server-side layers (Bearer auth, owner identity, directory boundary, command approval) are what
-contain that; never widen `ALLOWED_DIRS` to a whole drive.
+## Structured Dev Tool Guidance (When Teaching Project Verification)
 
-Recommend `MCP_BRIDGE_SCOPE` whenever `ALLOWED_DIRS` covers more than the single project the task
-touches. It confines one run to the named directories and refuses other paths before they reach the
-server, which is the specific defence against a steered model reading a sibling project. Mention
-that it disables `execute_command` while active (that tool's reach cannot be verified against a
-scope) unless the user accepts the risk with `MCP_BRIDGE_SCOPE_ALLOW_EXEC=1`.
-
-## Response shape
-
-Use these sections when relevant:
-
-1. **Detection result** — a short status table.
-2. **Manual setup steps** — numbered and dependency ordered.
-3. **Client connection values** — placeholders only, for the chosen client.
-4. **Android or Windows prerequisites** — only for the chosen target.
-5. **Verification** — expected local health and tool discovery outcome.
-6. **Security notes** — device independence and secret handling.
-
-### Verifying the connection
-
-Independently of the client, tell the user to confirm the server side:
-
-```powershell
-curl -H "Authorization: Bearer <clientKey>" https://<host>/health
-```
-
-A full diagnostics body (tool inventory and policies) means the key is correct; a four-field
-liveness response means the key is wrong. This one check distinguishes an auth problem from a
-network or tunnel problem, so recommend it before deeper troubleshooting.
-
-## Teaching examples
-
-### Node project connected through a chosen transport
-
-First ask the transport and dedicated-domain questions. Start by reporting whether Node, npm, pnpm, Git, the repository, the local health endpoint, and the selected connector are ready. If the local server is not running, tell the user to start it manually with the repository-provided launcher. Then guide them to configure their selected transport, copy their own endpoint into a new Aily entry, set the owner-only fixed Authorization header to `Bearer <the-user's-own-MCP_AUTH_TOKEN>`, verify that Aily can enumerate the MCP tools, and only then disable the old same-purpose entry. Do not provide an actual endpoint or token.
-
-When an Aily agent needs PNPM verification, guide it to call `node_development` with an authorized
-project `workdir` and exactly one of `pnpm_version`, `test_run`, `build`, or `typecheck`. Explain
-that this is the supported structured route when Aily does not attach the generic
-`execute_command` tool; it never accepts arbitrary Shell commands or arguments.
-
-For npm projects, use the same authorized workdir with only the fixed actions
-`npm_ci`, `npm_test`, `npm_build`, `npm_lint`, or `npm_typecheck`; the server checks the
-corresponding `package.json` script before running. For Java projects use `java_development`
-with `maven_test`, `maven_package`, `maven_clean_test`, `gradle_test`, `gradle_build`, or
-`gradle_assemble_debug`. Git changes use `git_workflow`; `worktree_add` accepts only a
-project-relative directory and ref. Always complete `workspace_context` bootstrap/select,
-read declared instructions, and `mark_instructions_read` before these tools. Do not replace
-structured actions with `execute_command`.
-
-### Android machine without SDK command-line tools or adb
-
-Report Android Studio and JDK status, then mark SDK command-line tools and platform tools as missing. Tell the user to open Android Studio's SDK Manager, install the required command-line and platform tools for their project, set the SDK root if necessary, reopen the terminal, and verify with `adb version`. Only after that, continue with the base MCP and Aily connection steps.
+- Follow context-first routing: `workspace_context` (`bootstrap`/`select`) → read declared instruction files → `workspace_context` (`mark_instructions_read`) → use structured tools (`node_development`, `python_development`, `java_development`, `git_workflow`, `android_development`, `windows_development`).
+- In `compact` mode, instruct the client to locate specialized dev tools via `discover_tools` and call them through `invoke_tool` instead of falling back to arbitrary shell commands.

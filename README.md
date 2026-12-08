@@ -19,12 +19,22 @@
 
 ## 10 分钟个人接入
 
-> **先选客户端**：本服务支持三种调用方式，服务端完全相同，只是客户端不同。
+> **🚀 推荐：克隆后直接让你的 AI Agent 一步步带你配（最省心）**
+>
+> 首次部署涉及 `.env`、公网网关/DNS（Cloudflare 或 ngrok）与客户端配对，直接双击启动再回头补网关容易迷路。拉取仓库后，直接在 **Claude Code / Codex / Cursor / Cline** 等本地 Coding Agent 里打开项目目录，复制下面这句话发给它，它会按内置教学 Skill 一步一确认地带你完成全流程：
+>
+> ```text
+> 请先完整阅读本仓库的 skills/personal-mcp-onboarding/SKILL.md，然后严格按里面的交互式向导流程，一步一步引导我完成这台 Windows 电脑上的 WinMCP 配置与接入（每次只推进当前一步，确认通过后再进入下一步）。
+> ```
+>
+> 如果你更习惯手动配置，直接按下面的第 1–8 步操作即可。
+
+> **先选客户端**：本服务支持多种调用方式，服务端完全相同，只是客户端不同。
 >
 > | 方式 | 适合谁 | 要不要写代码 |
 > |---|---|---|
-> | **本地通道指挥台 (`http://127.0.0.1:3101/`)** | 所有 Windows 用户（首选） | 不用（可视化看拓扑、动态拼装提示词/JSON） |
-> | **Gemini 网页版（OAuth 2.1 + PKCE）** | 在 Gemini 网页关联全部 44 个工具 | 不用（见 [oauth-prod/README.md](oauth-prod/README.md)） |
+> | **本地通道指挥台 (`http://127.0.0.1:3101/`)** | 所有 Windows 用户（首选） | 不用（可视化看 6 节点拓扑、动态拼装提示词/JSON、在线改 `.env`） |
+> | **Gemini 网页版（OAuth 2.1 + PKCE）** | 在 Gemini 网页关联本机工具（默认 `compact` 模式省 ~77% token，按需调用全部 47 项能力） | 不用（见 [oauth-prod/README.md](oauth-prod/README.md)） |
 > | 飞书 Aily | 日常在飞书里对话 | 不用 |
 > | MCP 客户端（桌面：Claude Desktop / Cline / Cursor；**手机：豆包 App**） | 想用现成客户端操作本机 | 不用 |
 > | 纯 API 桥接（DeepSeek / OpenAI / 本地 Ollama…） | 只有 API key，客户端不支持 MCP | 不用（仓库自带） |
@@ -81,7 +91,7 @@ OWNER_COMMAND_POLICY=approval
 
 ### 3. 客户端配对与本地通道指挥台（推荐）
 
-服务启动前，请先在 `.env` 配好自己的网关条件（公网接入填写 `PUBLIC_HOST` 或 `NGROK_DOMAIN`，仅本机使用则留空）并启动隧道；随后打开仅本机回环可访问的 **WinMCP 通道指挥台**（`http://127.0.0.1:3101/`）：可对照查看 5 节点全链路光学拓扑（MCP `3000` / OAuth 授权 `3012` / OAuth 桥接 `3020` / 公网隧道 `20241` / 公网入口）、OAuth 授权审计表与脱敏日志，并在「客户端接入」页直接按**对话式动态提示词**或**配置文件式 JSON** 一键签发和复制（地址与目录边界会自动同步你刚配好的网关环境）。如需命令行手动配对，按以下两层机制操作：
+服务启动前，请先在 `.env` 配好自己的网关条件（公网接入填写 `PUBLIC_HOST` 或 `NGROK_DOMAIN`，仅本机使用则留空）并启动隧道；随后打开仅本机回环可访问的 **WinMCP 通道指挥台**（`http://127.0.0.1:3101/`）：可对照查看 6 节点全链路光学拓扑（MCP `3000` / OAuth 授权 `3012` / OAuth 桥接 `3020` / 公网隧道 `20241` / 公网入口 / 浏览器桥 `9334`）、实时工具模式与数量、OAuth 授权审计表与脱敏日志，并可在「.env 配置」页直接切换 `MCP_TOOL_PROFILE`（`compact` / `full`），在「客户端接入」页直接按**对话式动态提示词**或**配置文件式 JSON** 一键签发和复制（地址与目录边界会自动同步你刚配好的网关环境）。如需命令行手动配对，按以下两层机制操作：
 
 外部客户端需要一个长期凭据，但手输 64 位密钥不现实，所以拆成两层：
 
@@ -155,7 +165,7 @@ npm start
 Invoke-RestMethod http://127.0.0.1:3000/health
 ```
 
-正常时应返回 `status: ok`，并报告 44 个工具。若你使用 Clash Fake-IP，对公网
+正常时应返回 `status: ok`，带鉴权请求时还会报告当前暴露的工具数与模式（默认 `compact` 模式暴露 21 个入口工具并通过 `discover_tools` + `invoke_tool` 覆盖全部 47 项能力，`full` 模式直接暴露全部 47 个工具）。若你使用 Clash Fake-IP，对公网
 `/health` 的回访失败只说明反向探测受限；本地服务和连接器仍可正常工作。
 
 ### 5. 先选择公网传输
@@ -247,7 +257,7 @@ x-aily-user: <your-own-OWNER_USER_ID>
 
 ### 8. 在 Gemini 网页版接入（OAuth 2.1 + PKCE）
 
-Gemini 网页版通过 `oauth-prod/` 下的独立授权服务（`127.0.0.1:3012`）与桥接服务（`127.0.0.1:3020`）接入全部 44 个生产工具：
+Gemini 网页版通过 `oauth-prod/` 下的独立授权服务（`127.0.0.1:3012`）与桥接服务（`127.0.0.1:3020`）接入生产工具（默认 `compact` 精简模式，可在面板切回 `full`）：
 
 1. 按 [oauth-prod/README.md](oauth-prod/README.md) 在 `oauth-prod/` 下配置 `.env.oauth-as-prod` 与 `.env.oauth-bridge-prod`，并在其中**自行设定** `AS_OWNER_PIN`（至少 8 位，不是随机验证码，授权页内也提供 `?` 提示说明）。
 2. 打开本地工作台 `http://127.0.0.1:3101/`，在「Gemini 账号」卡片里填 client_id 与回调地址，保存并重启通道。面板会同时写入两个 OAuth 环境文件，避免只登记一半导致授权成功却调用 401。
@@ -275,7 +285,9 @@ Gemini 网页版通过 `oauth-prod/` 下的独立授权服务（`127.0.0.1:3012`
 检查这个 Windows 原生项目需要的 MSVC、Windows SDK 和 CMake 环境。
 ```
 
-## 能力概览：46 个工具
+## 能力概览：47 个工具（默认 `compact` 精简模式）
+
+为降低每轮对话的上下文开销，推荐在 `.env` 中启用 `MCP_TOOL_PROFILE=compact`：直接暴露 19 个高频核心工具 + `discover_tools` / `invoke_tool`（共 21 个入口工具，Schema 体积减少约 77%），其余 28 个专项工具按需动态发现并沿用同一套 Zod 校验、鉴权与审批链路；如需全量直出可切换为 `MCP_TOOL_PROFILE=full`。本机 CLI（如 `codex`、`claude`、`agy`）可在 `config/local-clis.json` 中自定义登记，`browser_control` 截图会额外返回 5 分钟有效期的签名 `previewUrl`。
 
 工具清单由服务在 `tools/list` 中实际返回；Aily 的文字总结可能合并或漏列工具，
 应以该响应和 `/health` 为准。
@@ -391,7 +403,7 @@ OWNER_COMMAND_POLICY=direct
 
 ### Aily 的文字回答只列出一部分工具
 
-服务的 `/health` 与 `tools/list` 当前应返回 44 个工具。Aily 可能因平台安全策略只把
+服务在 `full` 模式下共注册 47 个工具，在 `compact` 模式下直接暴露 21 个入口工具（含 `discover_tools` / `invoke_tool` 可按需调用其余 28 个专项工具）。Aily 可能因平台安全策略只把
 其中一部分交给智能体；如果没有 `execute_command`，请使用 `node_development` 完成四个
 受限的 PNPM 操作；如果要验证 Python 脚本或 pytest，请使用 `python_development`，而不要
 要求智能体改用任意 Shell。
