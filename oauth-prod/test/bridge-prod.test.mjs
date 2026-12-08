@@ -4,9 +4,15 @@ import http from "node:http";
 
 import { createServer, loadSettings, SCOPE } from "../bridge-prod.mjs";
 
-const ISSUER = "https://mcp-oauth.zxc66.asia";
-const RESOURCE = "https://mcp-oauth.zxc66.asia/mcp";
+const ISSUER = "https://mcp-oauth.example.com";
+const RESOURCE = "https://mcp-oauth.example.com/mcp";
 const GEMINI_CLIENT_ID = "gemini-prod-test-client";
+const SECOND_CLIENT_ID = "gemini-second-client";
+const TOKEN_CLIENT_IDS = new Map([
+  ["good-token", GEMINI_CLIENT_ID],
+  ["good-token-second", SECOND_CLIENT_ID],
+  ["unregistered-client-token", "unregistered-gemini-client"],
+]);
 const SUBJECT = "owner";
 const UPSTREAM_KEY = "stub-upstream-client-key";
 const LOCAL_SECRET = "stub-local-admin-secret-for-command-approvals";
@@ -60,11 +66,12 @@ function startStubIntrospection() {
           return;
         }
         const token = new URLSearchParams(body).get("token");
+        const clientId = TOKEN_CLIENT_IDS.get(token);
         const now = Math.floor(Date.now() / 1000);
         const claims =
-          token === "good-token" && introspectMode !== "inactive"
+          clientId && introspectMode !== "inactive"
             ? {
-                active: true, iss: ISSUER, sub: SUBJECT, client_id: GEMINI_CLIENT_ID,
+                active: true, iss: ISSUER, sub: SUBJECT, client_id: clientId,
                 aud: RESOURCE, exp: now + 900, scope: "mcp:full", token_type: "Bearer",
               }
             : token === "wrong-scope-token"
@@ -174,6 +181,7 @@ test.before(async () => {
     BRIDGE_INTROSPECTION_CLIENT_ID: "bridge-prod-introspect",
     BRIDGE_INTROSPECTION_CLIENT_SECRET: "bridge-prod-introspect-secret",
     BRIDGE_GEMINI_CLIENT_ID: GEMINI_CLIENT_ID,
+    BRIDGE_GEMINI_CLIENT_IDS: SECOND_CLIENT_ID,
     BRIDGE_ALLOWED_SUBJECT: SUBJECT,
   });
   bridgeServer = createServer({ ...settings, localApprovalSecret: () => LOCAL_SECRET });
@@ -291,7 +299,7 @@ test("POST /mcp without a token returns 401 with WWW-Authenticate discovery", as
   const res = await postMcp({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
   assert.equal(res.status, 401);
   const www = res.headers.get("www-authenticate") ?? "";
-  assert.match(www, /resource_metadata="https:\/\/mcp-oauth\.zxc66\.asia\/\.well-known\/oauth-protected-resource"/);
+  assert.match(www, /resource_metadata="https:\/\/mcp-oauth\.example\.com\/\.well-known\/oauth-protected-resource"/);
   assert.match(www, /scope="mcp:full"/);
   assert.equal((await res.json()).error, "authorization_required");
   assert.equal(lastUpstreamRequest, null, "unauthorized request must never reach upstream");
@@ -307,6 +315,17 @@ test("POST /mcp with an inactive token returns 401", async () => {
   const res = await postMcp({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }, "inactive-token");
   assert.equal(res.status, 401);
   assert.equal((await res.json()).error, "invalid_token");
+  assert.equal(lastUpstreamRequest, null);
+});
+
+test("POST /mcp accepts a token for the second registered Gemini client", async () => {
+  const res = await postMcp({ jsonrpc: "2.0", method: "ping", id: 1 }, "good-token-second");
+  assert.equal(res.status, 200);
+});
+
+test("POST /mcp rejects an active token for an unregistered client", async () => {
+  const res = await postMcp({ jsonrpc: "2.0", method: "ping", id: 1 }, "unregistered-client-token");
+  assert.equal(res.status, 401);
   assert.equal(lastUpstreamRequest, null);
 });
 

@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "WinMCP Gemini 审批",
+  "version": "1.1.1",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2Ilvc7ax8UovUXu+Rnz6vRRwnPDE3v/S0vCAGbudmKAOB/9uhvA4qAG6JF44r4IToaAAjMYgFV+cHlYoYDYut8reau1xRmhjKAghsEhXLk023PXnkyTVb0E9ytxJ1kVvsgvxX7bYMuVj89frC8aCMDAbRJ/KZYsc9/6Wq86jQEq/d2+dyLHF2egYSnOjTLLH+wR4Yd1+/fzusx4DeKSgYLLg0AA475t7B0nqsmQbVIyZXsREUrCpUpOKCIXYwOlrJvMAgv/Sja3ZX+Ic14kelio94xfsdPEBu4Vbh1IebLmMo++ddgPqFTWtvCSwp5Qn+UucG39kD3uWb6fH5dGKswIDAQAB",
+  "host_permissions": [
+    "https://gemini.google.com/*",
+    "http://127.0.0.1:3020/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://gemini.google.com/*"],
+      "js": ["content.js"],
+      "css": ["content.css"]
+    }
+  ],
+  "web_accessible_resources": [
+    { "resources": ["approval.html"], "matches": ["https://gemini.google.com/*"] }
+  ]
+}

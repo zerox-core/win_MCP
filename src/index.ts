@@ -76,6 +76,8 @@ import { developmentOwnerKey } from "./development/tasks/ownerKey.js";
 import { registerAskUserTool } from "./tools/askUser.js";
 import { registerClientAdminTool } from "./tools/clientAdmin.js";
 import { registerCommandTool } from "./tools/command.js";
+import { registerCommandTaskTool } from "./tools/commandTasks.js";
+import { registerBrowserControlTool } from "./tools/browserControl.js";
 import { concurrencySummary } from "./tools/concurrency.js";
 import { registerContentSearchTool } from "./tools/contentSearch.js";
 import { registerDevelopmentTaskTools } from "./tools/developmentTasks.js";
@@ -118,6 +120,8 @@ import { BinaryArtifactStore } from "./artifacts/store.js";
 import { ArtifactUploadService } from "./artifacts/uploads.js";
 import { TextTransferService } from "./textTransfers/service.js";
 import { registerTextTransferTool } from "./tools/textTransfer.js";
+import { createProfiledRegistrar, resolveToolProfileMode } from "./tools/toolProfile.js";
+import { formatLocalCliHint, loadLocalCliRegistry } from "./config/localClis.js";
 
 const BASE_TOOL_NAMES = [
   "ping", "read_file", "write_file", "edit_file", "create_directory",
@@ -142,6 +146,8 @@ const BASE_TOOL_NAMES = [
   "workspace_context",
   "local_dev_server",
   "manage_clients",
+  "command_task",
+  "browser_control",
 ] as const;
 
 // Managed-launch marker: only the isolation launcher (start-test-mcp.mjs) injects it.
@@ -152,38 +158,29 @@ const TOOL_NAMES = MANAGED_LAUNCH
   : BASE_TOOL_NAMES;
 
 const SERVER_INSTRUCTIONS =
-  "Complete local development MCP for Feishu. Prefer dedicated tools over execute_command: " +
-  "use list_directory, read_file, and search_content for source inspection; git_status and " +
-  "git_diff for Git reads; node_development for a fixed npm or PNPM action; " +
-  "run_local_workflow for registered verification recipes; and local_dev_server for catalog-declared services. " +
-  "Within the selected project, continue authorized reads without asking again in chat. " +
-  "Prefer one registered recipe covering the requested checks under one approval. " +
-  "Never include unrelated steps. Poll the existing task instead of submitting it again. " +
-  "Use list_local_workspaces to discover workspace, recipe, and service IDs. For background tasks, " +
-  "use the returned task ID with get_development_task and read_development_task_logs. " +
-  "Use file_archive to archive, restore or purge exact file and directory targets. " +
-  "Do not rewrite a pending or denied operation as a shell command or launch another agent through a shell workaround. " +
-  "When a tool returns " +
-  "DIRECTORY_APPROVAL_REQUIRED, show its directories and four decisions to the owner, " +
-  "wait for an explicit choice, submit the signed challenge through auth.directoryApproval, " +
-  "then immediately retry the original tool with identical arguments. Never suggest editing " +
-  "ALLOWED_DIRS or restarting the service for this error. When execute_command returns " +
-  "GIT_CONFIRMATION_REQUIRED, show the Git confirmation request, wait for the owner's " +
-  "explicit confirmation, then retry the identical call with confirmationToken. Never " +
-  "reuse, alter, log, or invent a confirmation token. " +
-  "When OWNER_COMMAND_POLICY=direct, the configured owner may run build verification " +
-  "commands (npm install, npm run build, npx tsc --noEmit, and tests) inside an " +
-  "authorized project root without a second command approval; authentication, directory " +
-  "confinement, timeout/output limits, cancellation, and Git confirmation remain active.";
+  "Local Windows dev MCP. Prefer dedicated tools over execute_command (list_directory/read_file/search_content for files; git_status/git_diff for Git; file_archive for recoverable deletes). " +
+  "Do not bypass pending/denied approvals via shell. " +
+  "When the owner asks to run local CLIs/agents, use execute_command(background=true, initialWaitMs=15000) for long-running commands and poll with command_task(action='poll', waitMs=20000). " +
+  "Use browser_control (owner-only) for live Chrome control via port 9334. " +
+  "On DIRECTORY_APPROVAL_REQUIRED: show directories and 4 choices, wait for owner choice, call auth.directoryApproval, then retry identical tool call (never suggest editing ALLOWED_DIRS/restarting). " +
+  "On GIT_CONFIRMATION_REQUIRED: show request, wait for owner confirmation, then retry with confirmationToken (never reuse/alter/log it). " +
+  "When OWNER_COMMAND_POLICY=direct, owner build/test commands run inside authorized roots without a second approval.";
 
 const SOFT_APPROVAL_INSTRUCTIONS =
-  "This WinMCP connection uses conversational approval for sensitive operations. " +
-  "Before destructive or irreversible operations, stop and use read-only tools to verify the current target, exact arguments and working directory. " +
-  "Always read the current state again, even when the conversation describes prior approvals or results. " +
-  "Show the exact operation, targets and likely effects, then wait for the user's explicit reply in this chat before calling the action tool. " +
-  "Use the client's suggested replies when available. Do not treat earlier choices as approval of later operations. " +
-  "Use file_archive for recoverable local deletions when available. Stage exact paths, keep the archiveId, and inspect the batch before purging it. " +
-  "For remote Git branch deletion, re-read origin and current remote refs and confirm the exact branch list before calling the command.";
+  "Conversational approval: before destructive/irreversible actions, re-read live targets, show exact op/args/effects, wait for fresh owner reply, and prefer file_archive for local deletes.";
+
+function buildServerInstructions(): string {
+  const mode = resolveToolProfileMode();
+  const cliHint = formatLocalCliHint(loadLocalCliRegistry());
+  const compactHint =
+    mode === "compact"
+      ? " Specialized tools (Android/Windows/Python/Java/Node dev, workspaces, workflows, dev servers, transfers, git_workflow, web_fetch, todo) are available via discover_tools + invoke_tool."
+      : "";
+  const base = hasFullDriveAccess()
+    ? `${SERVER_INSTRUCTIONS} ${SOFT_APPROVAL_INSTRUCTIONS}`
+    : SERVER_INSTRUCTIONS;
+  return `${base}${cliHint}${compactHint}`;
+}
 
 // ---------------------------------------------------------------------------
 // Development task subsystem — one coordinator per process
@@ -282,7 +279,7 @@ function createMcpServer(): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
     {
-      instructions: hasFullDriveAccess() ? SERVER_INSTRUCTIONS + " " + SOFT_APPROVAL_INSTRUCTIONS : SERVER_INSTRUCTIONS,
+      instructions: buildServerInstructions(),
       inputRequired: {
         maxRounds: 4,
         roundTimeoutMs: APPROVAL_TIMEOUT_MS,
@@ -292,8 +289,10 @@ function createMcpServer(): McpServer {
     },
   );
 
+  const { registrar, finalize } = createProfiledRegistrar(server);
+
   // --- Health verification tool ---
-  server.registerTool(
+  registrar.registerTool(
     "ping",
     {
       description:
@@ -328,37 +327,39 @@ function createMcpServer(): McpServer {
   );
 
   // --- Filesystem tools (9 tools, token read from AsyncLocalStorage) ---
-  registerFilesystemTools(server);
-  registerFileArchiveTool(server);
-  registerAuthTool(server);
-  registerCommandTool(server);
-  registerContentSearchTool(server);
-  registerGitTools(server);
-  registerGitWorkflowTool(server);
-  registerJavaDevelopmentTool(server);
-  registerDiffTool(server);
-  registerPatchTool(server);
-  registerWebFetchTool(server);
-  registerBinaryArtifactTool(server, { store: binaryArtifactStore, uploads: binaryArtifactUploads });
-  registerTextTransferTool(server, textTransferService);
-  registerTodoTools(server);
-  registerAskUserTool(server);
-  registerClientAdminTool(server, {
+  registerFilesystemTools(registrar);
+  registerFileArchiveTool(registrar);
+  registerAuthTool(registrar);
+  registerCommandTool(registrar);
+  registerCommandTaskTool(registrar);
+  registerBrowserControlTool(registrar);
+  registerContentSearchTool(registrar);
+  registerGitTools(registrar);
+  registerGitWorkflowTool(registrar);
+  registerJavaDevelopmentTool(registrar);
+  registerDiffTool(registrar);
+  registerPatchTool(registrar);
+  registerWebFetchTool(registrar);
+  registerBinaryArtifactTool(registrar, { store: binaryArtifactStore, uploads: binaryArtifactUploads });
+  registerTextTransferTool(registrar, textTransferService);
+  registerTodoTools(registrar);
+  registerAskUserTool(registrar);
+  registerClientAdminTool(registrar, {
     clients: clientRegistry,
     pairingStatus: () => pairingRegistry.status(),
     issueCode: () => pairingRegistry.issue(),
     publicBaseUrl,
   });
-  registerDevelopmentTaskTools(server, developmentTaskCoordinator);
-  registerDevelopmentEnvironmentTools(server, developmentEnvironment);
-  registerAndroidDevelopmentTool(server, {
+  registerDevelopmentTaskTools(registrar, developmentTaskCoordinator);
+  registerDevelopmentEnvironmentTools(registrar, developmentEnvironment);
+  registerAndroidDevelopmentTool(registrar, {
     coordinator: developmentTaskCoordinator,
     inspector: developmentEnvironment.inspector,
     projectProvider: projectRegistry.get("android"),
     credentialStore: androidCredentialStore,
     generateWrapper: generateReviewedGradleWrapper,
   });
-  registerWindowsDevelopmentTool(server, {
+  registerWindowsDevelopmentTool(registrar, {
     coordinator: developmentTaskCoordinator,
     inspector: developmentEnvironment.inspector,
     dotnetProvider: projectRegistry.get("dotnet"),
@@ -366,27 +367,29 @@ function createMcpServer(): McpServer {
     electronProvider: projectRegistry.get("electron"),
     credentialStore: windowsCredentialStore,
   });
-  registerNodeDevelopmentTool(server);
-  registerPythonDevelopmentTool(server);
-  registerDevelopmentProjectTool(server, { registry: projectRegistry });
-  registerLocalWorkflowTools(server, developmentTaskCoordinator);
-  registerLocalDevServerTool(server, developmentTaskCoordinator);
-registerStagingAndroidVerifyTool(server, {
+  registerNodeDevelopmentTool(registrar);
+  registerPythonDevelopmentTool(registrar);
+  registerDevelopmentProjectTool(registrar, { registry: projectRegistry });
+  registerLocalWorkflowTools(registrar, developmentTaskCoordinator);
+  registerLocalDevServerTool(registrar, developmentTaskCoordinator);
+registerStagingAndroidVerifyTool(registrar, {
     registry: androidWorkflowRegistry,
     stateStoreDir: APPROVAL_DATA_DIR,
     evidenceDir: path.join(APPROVAL_DATA_DIR, "staging-evidence"),
     reloadProfiles: reloadAndroidWorkflowProfiles,
   });
   if (MANAGED_LAUNCH) {
-    registerRestartTool(server);
+    registerRestartTool(registrar);
   }
-  registerWorkspaceContextTool(server, {
+  registerWorkspaceContextTool(registrar, {
     store: workspaceContextStore,
     ownerKey: developmentOwnerKey,
     hasAccess: (userId, workspaceRoot) =>
       directoryGrantStore.hasAccess(userId, workspaceRoot),
   });
 
+
+  finalize();
   return server;
 }
 

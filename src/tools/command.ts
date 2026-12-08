@@ -27,6 +27,13 @@ import {
 } from "../security/gitSoftApproval.js";
 import { authorizeToolCall } from "../security/toolAccess.js";
 import { classifyCommand } from "./commandPolicy.js";
+import {
+  backgroundCommandManager,
+  DEFAULT_BG_TIMEOUT_MS,
+  DEFAULT_INITIAL_WAIT_MS,
+  MAX_BG_TIMEOUT_MS,
+  MAX_POLL_WAIT_MS,
+} from "./commandTasks.js";
 import { runShellCommand } from "./processRunner.js";
 import { runTool } from "./registry.js";
 import { toolError, toolJson } from "./results.js";
@@ -37,6 +44,8 @@ export interface ExecuteCommandArgs {
   workdir?: string;
   timeout?: number;
   confirmationToken?: string;
+  background?: boolean;
+  initialWaitMs?: number;
 }
 
 function commandSubject(command: string, workdir: string): string {
@@ -67,7 +76,10 @@ export async function executeCommand(
   if (!fs.existsSync(workdir) || !fs.statSync(workdir).isDirectory()) {
     return toolError("INVALID_ARGUMENT", "The working directory does not exist or is not a directory.");
   }
-  const timeoutMs = Math.min(args.timeout ?? COMMAND_TIMEOUT_MS, COMMAND_MAX_TIMEOUT_MS);
+  const isBackground = Boolean(args.background);
+  const timeoutMs = isBackground
+    ? Math.min(args.timeout ?? DEFAULT_BG_TIMEOUT_MS, MAX_BG_TIMEOUT_MS)
+    : Math.min(args.timeout ?? COMMAND_TIMEOUT_MS, COMMAND_MAX_TIMEOUT_MS);
   const commandPreapproved = risk.executable != null &&
     COMMAND_PREAPPROVED_EXECUTABLES.includes(risk.executable);
   const userId = getRequestUserId();
@@ -131,6 +143,48 @@ export async function executeCommand(
       if (approval !== true) return approval;
     }
   }
+  const commandEnv = {
+    ...process.env,
+    GIT_PAGER: "cat",
+    PAGER: "cat",
+    GIT_EXTERNAL_DIFF: "",
+  };
+  if (isBackground) {
+    return runTool(
+      {
+        name: "execute_command",
+        concurrency: "default",
+        subject: { kind: "command", key: commandSubject(risk.normalized, workdir), display: risk.normalized },
+      },
+      async () => {
+        try {
+          const snap = await backgroundCommandManager.start({
+            userId: userId ?? "anonymous",
+            command: risk.normalized,
+            workdir,
+            timeoutMs,
+            initialWaitMs: args.initialWaitMs ?? DEFAULT_INITIAL_WAIT_MS,
+            env: commandEnv,
+            signal: ctx.mcpReq.signal,
+          });
+          return toolJson({
+            ok: true,
+            mode: "background",
+            risk: risk.level,
+            commandPreapproved,
+            ...snap,
+            ...(snap.status === "running"
+              ? {
+                  hint: "Command is still running. Call command_task(action='poll', taskId, stdoutCursor, stderrCursor, waitMs=20000) to wait for completion or incremental output.",
+                }
+              : {}),
+          });
+        } catch (error) {
+          return toolError("TASK_QUEUE_FULL", (error as Error).message);
+        }
+      },
+    );
+  }
   return runTool(
     {
       name: "execute_command",
@@ -143,12 +197,7 @@ export async function executeCommand(
         timeoutMs,
         maxOutputBytes: COMMAND_MAX_OUTPUT_BYTES,
         signal: ctx.mcpReq.signal,
-        env: {
-          ...process.env,
-          GIT_PAGER: "cat",
-          PAGER: "cat",
-          GIT_EXTERNAL_DIFF: "",
-        },
+        env: commandEnv,
       });
       return toolJson({ ok: true, risk: risk.level, commandPreapproved, ...result });
     },
@@ -159,7 +208,8 @@ export function registerCommandTool(server: McpServer): void {
   server.registerTool(
     "execute_command",
     {
-      description: "Execute a local command inside an allowed working directory. Risky commands require Feishu approval. " +
+      description: "Execute a local command inside an allowed working directory (including local CLIs such as codex, claude, agy, cargo, npm, or PowerShell when requested by the owner). " +
+        "For long-running commands (>15s), pass background=true (with optional initialWaitMs, default 15000) so it returns a taskId instead of timing out, then poll with command_task(action='poll', taskId, waitMs=20000). " +
         "With soft approvals, before a destructive or irreversible command, re-read the live targets, " +
         "show the exact command and working directory to the user, and wait for a fresh reply in chat. " +
         "Use file_archive for recoverable local deletion. " +
@@ -171,6 +221,8 @@ export function registerCommandTool(server: McpServer): void {
         workdir: z.string().optional(),
         timeout: z.number().int().positive().optional(),
         confirmationToken: z.string().min(1).max(16_384).optional(),
+        background: z.boolean().optional().describe("Run in background and return a taskId if it does not finish within initialWaitMs. Recommended for builds and CLI agents (codex, claude, agy, cargo)."),
+        initialWaitMs: z.number().int().min(0).max(MAX_POLL_WAIT_MS).optional().describe("When background=true, wait up to this many ms (default 15000, max 25000) for fast completion before returning taskId."),
       },
     },
     async (args, ctx) => {

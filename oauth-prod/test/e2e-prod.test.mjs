@@ -10,8 +10,8 @@ import { createServer as createAs, loadSettings as loadAsSettings } from "../aut
 import { createServer as createBridge, loadSettings as loadBridgeSettings } from "../bridge-prod.mjs";
 
 const REDIRECT_URI = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-prod-e2e-only";
-const ISSUER = "https://mcp-oauth.zxc66.asia";
-const RESOURCE = "https://mcp-oauth.zxc66.asia/mcp";
+const ISSUER = "https://mcp-oauth.example.com";
+const RESOURCE = "https://mcp-oauth.example.com/mcp";
 const GEMINI_CLIENT_ID = "gemini-prod-e2e-client";
 const UPSTREAM_KEY = "stub-upstream-key-e2e";
 

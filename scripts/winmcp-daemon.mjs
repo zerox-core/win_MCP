@@ -48,6 +48,7 @@ import { join, resolve } from 'node:path';
 const ROOT = resolve(import.meta.dirname, '..');
 const LOG_DIR = join(ROOT, 'logs');
 const LOCK = join(LOG_DIR, 'winmcp-daemon.lock');
+const RELOAD_REQUEST = join(LOG_DIR, 'panel-reload.request');
 const HEALTH_INTERVAL_MS = 10_000;
 const HEALTH_TIMEOUT_MS = 4_000;
 const FAIL_THRESHOLD = 3;
@@ -132,8 +133,11 @@ function baseEnv() {
 // Child definitions
 // ---------------------------------------------------------------------------
 
-const serverEnv = { ...baseEnv(), ...parseEnvFile(join(ROOT, '.env')) };
-delete serverEnv.WINMCP_MANAGED_LAUNCH;
+function serverEnv() {
+  const env = { ...baseEnv(), ...parseEnvFile(join(ROOT, '.env')) };
+  delete env.WINMCP_MANAGED_LAUNCH;
+  return env;
+}
 
 const CHILDREN = [
   {
@@ -144,7 +148,7 @@ const CHILDREN = [
     command: process.execPath,
     args: ['--env-file=.env', 'dist/index.js'],
     cwd: ROOT,
-    env: () => serverEnv,
+    env: serverEnv,
     ownership: /[\\/]win_MCP[\\/]dist[\\/]index\.js|dist[\\/]index\.js$/i,
   },
   {
@@ -364,7 +368,7 @@ function scheduleRestart(name, reason) {
   say(`${name} restart in ${wait}ms (${reason})`);
   setTimeout(() => {
     const current = state.get(name);
-    if (!current) return;
+    if (current !== entry) return;
     current.restarting = false;
     if (shuttingDown) return;
     stopChild(name).then(() => spawnChild(CHILDREN.find((c) => c.name === name)));
@@ -405,6 +409,18 @@ async function healthTick() {
   if (shuttingDown || healthRunning) return;
   healthRunning = true;
   try {
+    if (existsSync(RELOAD_REQUEST)) {
+      say('Panel requested service reload');
+      try {
+        for (const child of CHILDREN) {
+          if (!child.required || child.name === 'panel' || child.name === 'tunnel') continue;
+          await stopChild(child.name);
+          if (!shuttingDown) spawnChild(child);
+        }
+      } finally {
+        unlinkSync(RELOAD_REQUEST);
+      }
+    }
     for (const child of CHILDREN) {
       if (!child.required) continue;
       const entry = state.get(child.name);

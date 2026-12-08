@@ -1,6 +1,6 @@
 ---
 name: personal-mcp-onboarding
-description: Teach an individual developer to independently install and use this local MCP on their own Windows computer. Use when asked about personal-device setup, Cloudflare or ngrok tunnel selection and configuration, connecting a desktop MCP client (Claude Desktop, Cline, Cursor, Continue), running the API bridge for models without MCP support (DeepSeek/OpenAI/Anthropic/Ollama), Aily MCP connection values, separate-device security, or Android and Windows development prerequisites. Inspect relevant local state first, then provide manual guidance only; never create accounts, enter secrets, install software, or change machine configuration without a separate explicit request.
+description: Teach an individual developer to independently install and use this local MCP on their own Windows computer. Use when asked about personal-device setup, the local Command Panel (http://127.0.0.1:3101/), Cloudflare or ngrok tunnel selection and configuration, connecting Gemini web via OAuth 2.1 + PKCE (oauth-prod), Aily or Doubao chat clients, desktop MCP clients (Claude Desktop, Cline, Cursor, Continue), running the API bridge for models without MCP support (DeepSeek/OpenAI/Anthropic/Ollama), separate-device security, or Android and Windows development prerequisites. Inspect relevant local state first, then provide manual guidance only; never create accounts, enter secrets, install software, or change machine configuration without a separate explicit request.
 ---
 
 # Personal MCP Onboarding
@@ -17,16 +17,18 @@ a client to it. Match the user's language. Keep the guidance manual and detectio
 
 ## Workflow
 
-1. Ask two questions before detection or setup guidance: **Which client will call this MCP — Aily, a desktop MCP client, or the API bridge?** and **Which public transport do you want: Cloudflare or ngrok?** Do not infer either answer from a project name, an existing URL, or a screenshot.
+1. Ask two questions before detection or setup guidance: **Which client will call this MCP — Feishu Aily / Doubao, Gemini web (OAuth 2.1), a desktop MCP client, or the API bridge?** and **Which public transport do you want: Cloudflare or ngrok?** Do not infer either answer from a project name, an existing URL, or a screenshot.
 2. Route the response from those answers. All three clients share one server, so the server steps are identical; only the client step differs.
 3. Identify the target: base Node project, Android project, Windows native project, or a combination.
 4. Inspect only prerequisites relevant to the target and chosen transport. Prefer the repository's environment-inspection capability when available; otherwise use read-only checks. Mark each item **ready**, **missing**, **misconfigured**, or **not checked**.
-5. Give manual steps in this order: clone the repository, make a local `.env`, install missing prerequisites, launch the local MCP, pair a client, configure the chosen transport, configure the client, then verify health and tool discovery.
+5. Give manual steps in this order: clone the repository, run `setup-winmcp.bat` (or make a local `.env` manually), install missing prerequisites, **configure the user's own gateway condition first (`PUBLIC_HOST` for Cloudflare or `NGROK_DOMAIN` for ngrok, or leave blank for local-only) and start the chosen transport**, launch the local MCP stack, **then** open the loopback Command Panel (`http://127.0.0.1:3101/`) to verify the 5-node topology and pair a client (so the dynamically generated Chat prompt or Config JSON automatically carries their real gateway URL), configure the client, and verify health and tool discovery.
 6. Tell the user to create a new client entry, verify `ping` and tool discovery, then disable the prior same-purpose entry. Never recommend two active same-purpose entries because duplicate tool inventories make routing ambiguous.
 7. Put all machine-changing commands under **Optional manual action**. Do not run them yourself until the user explicitly requests it.
 8. Finish with a compact verification checklist and the next safe action.
 
-## Pairing (shared by every client)
+## Pairing & Local Command Panel (shared by every client)
+
+Prefer guiding the user to `http://127.0.0.1:3101/` (the loopback-only **WinMCP Command Panel**) to inspect the 5-node optical topology, view redacted logs/OAuth audit events, and generate either a **dynamic environment-backed chat prompt** (Aily / Doubao / generic agent) or a **JSON config** (Claude Desktop / Cursor / Cline). For CLI-only pairing:
 
 The server mints a permanent per-install client key on first start and prints a one-time pairing
 code. Tell the user to redeem the code for their own key:
@@ -108,6 +110,14 @@ name or description field is only explanatory text and does not send the authori
 
 For a personal MCP restricted to its owner, tell the user to configure `Authorization` as a fixed
 request header value so Aily can discover the server tools during registration.
+
+### Gemini 网页版（OAuth 2.1 + PKCE）
+
+Gemini web connects through `oauth-prod/auth-server-prod.mjs` (`127.0.0.1:3012`) and `oauth-prod/bridge-prod.mjs` (`127.0.0.1:3020`):
+
+- Tell the user to create `oauth-prod/.env.oauth-as-prod` and `oauth-prod/.env.oauth-bridge-prod` following `oauth-prod/README.md`, and **set their own `AS_OWNER_PIN` (min 8 chars)** — clarify that this PIN is user-configured at deployment time, not a random one-time code, and can be checked in `oauth-prod/.env.oauth-as-prod`.
+- Route public paths `/mcp` and `/.well-known/oauth-protected-resource` to `127.0.0.1:3020`, and `/authorize`, `/token`, `/revoke`, `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration` to `127.0.0.1:3012`. **Never expose `/introspect` publicly.**
+- In Gemini web's custom MCP dialog, enter `https://<the-user's-public-hostname>/mcp` and the pre-registered `AS_GEMINI_CLIENT_ID` (leave client secret blank — it is a public PKCE client), copy Gemini's exact redirect URI into `AS_GEMINI_REDIRECT_URI`, then approve in the browser using `AS_OWNER_PIN`.
 
 ### 豆包（桌面客户端 / 手机 App 智能体连接器）
 

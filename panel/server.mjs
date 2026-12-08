@@ -26,7 +26,6 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -39,6 +38,14 @@ const HOST = "127.0.0.1";
 const MCP_PORT = Number(process.env.PANEL_MCP_PORT || 3000);
 const AUTH_PORT = Number(process.env.PANEL_AUTH_PORT || 3012);
 const BRIDGE_PORT = Number(process.env.PANEL_BRIDGE_PORT || 3020);
+const TUNNEL_METRICS_PORT = Number(process.env.PANEL_TUNNEL_METRICS_PORT || 20241);
+
+// The two OAuth processes keep their settings in their own env files, separate
+// from the root .env: AS_* in one, BRIDGE_* in the other. The panel edits both
+// because a Gemini account must be registered on each side to work at all.
+const OAUTH_DIR = path.join(ROOT, "oauth-prod");
+const AS_ENV_FILE = path.join(OAUTH_DIR, ".env.oauth-as-prod");
+const BRIDGE_ENV_FILE = path.join(OAUTH_DIR, ".env.oauth-bridge-prod");
 
 // ---------------------------------------------------------------------------
 // Editable schema
@@ -47,6 +54,136 @@ const BRIDGE_PORT = Number(process.env.PANEL_BRIDGE_PORT || 3020);
 // A key absent from this map is not editable at all — the list is the whole
 // write surface, deliberately.
 // ---------------------------------------------------------------------------
+
+/**
+ * Display labels for enum values.
+ *
+ * The stored value must stay the English token the server parses; only the
+ * label the operator reads is Chinese. Keyed by value so the same word can read
+ * differently per field — "allow" means "放行" for a path but "允许读取" for a
+ * file whose disclosure cannot be undone.
+ */
+const ENUM_LABELS = {
+  AUTH_MODE: { header: "请求头身份", pin: "PIN 会话", none: "不校验（仅本机）" },
+  OWNER_COMMAND_POLICY: { approval: "每次审批", direct: "机主免审" },
+  GIT_COMMAND_POLICY: { approval: "每次审批", soft_owner: "机主只读免审" },
+  DIRECTORY_APPROVAL_FALLBACK: { deny: "直接拒绝", owner: "交给机主" },
+  CONSENT_ABSOLUTE_PATH: { allow: "放行", confirm: "需确认", deny: "拒绝" },
+  CONSENT_SENSITIVE_FILE: { allow: "允许读取", confirm: "每次确认", deny: "禁止读取" },
+};
+
+/**
+ * Permission presets.
+ *
+ * The .env carries six independent switches whose real effect depends on each
+ * other: ALL_PAIRED_CLIENTS_FULL_ACCESS short-circuits both the Git policy and
+ * the directory fallback, so "GIT_COMMAND_POLICY=approval" can be entirely dead
+ * config while the operator believes approvals are on. Rather than ask anyone to
+ * reason about that, the panel exposes four named levels and derives the six
+ * variables from the chosen one. The raw variables stay editable for compatibility.
+ *
+ * The sensitive-file switch is deliberately NOT part of "全开放": reading a
+ * private key or .env is the one action whose damage cannot be undone by revoking
+ * an approval afterwards, so it needs its own explicit opt-in.
+ */
+const PERMISSION_LEVELS = [
+  {
+    id: "strict",
+    label: "严格",
+    desc: "只读白名单目录，命令与 Git 每次都要审批，敏感文件禁止读取。适合借给别人用的客户端。",
+    values: {
+      ALL_PAIRED_CLIENTS_FULL_ACCESS: "false",
+      OWNER_COMMAND_POLICY: "approval",
+      GIT_COMMAND_POLICY: "approval",
+      DIRECTORY_APPROVAL_FALLBACK: "deny",
+      CONSENT_ABSOLUTE_PATH: "confirm",
+      CONSENT_SENSITIVE_FILE: "deny",
+    },
+  },
+  {
+    id: "standard",
+    label: "标准",
+    desc: "白名单目录内免审，越界拒绝，命令与 Git 每次审批，敏感文件需要确认。日常默认。",
+    values: {
+      ALL_PAIRED_CLIENTS_FULL_ACCESS: "false",
+      OWNER_COMMAND_POLICY: "approval",
+      GIT_COMMAND_POLICY: "approval",
+      DIRECTORY_APPROVAL_FALLBACK: "deny",
+      CONSENT_ABSOLUTE_PATH: "allow",
+      CONSENT_SENSITIVE_FILE: "confirm",
+    },
+  },
+  {
+    id: "trusted",
+    label: "信任",
+    desc: "全盘目录免审，命令与 Git 直接执行，越界交给机主。仍是敏感文件需要确认。适合你自己的 Gemini / Aily。",
+    values: {
+      ALL_PAIRED_CLIENTS_FULL_ACCESS: "true",
+      OWNER_COMMAND_POLICY: "direct",
+      GIT_COMMAND_POLICY: "soft_owner",
+      DIRECTORY_APPROVAL_FALLBACK: "owner",
+      CONSENT_ABSOLUTE_PATH: "allow",
+      CONSENT_SENSITIVE_FILE: "confirm",
+    },
+  },
+  {
+    id: "open",
+    label: "全开放",
+    desc: "在「信任」基础上连敏感文件也放行：AI 可以读走 .env 和密钥原文。仅在这台机器只由你本人使用时选它。",
+    values: {
+      ALL_PAIRED_CLIENTS_FULL_ACCESS: "true",
+      OWNER_COMMAND_POLICY: "direct",
+      GIT_COMMAND_POLICY: "soft_owner",
+      DIRECTORY_APPROVAL_FALLBACK: "owner",
+      CONSENT_ABSOLUTE_PATH: "allow",
+      CONSENT_SENSITIVE_FILE: "allow",
+    },
+  },
+];
+
+/**
+ * The value the server actually runs with when the key is absent.
+ *
+ * Must mirror src/config.ts. Treating a blank variable as "matches any preset"
+ * was unsafe: an unset CONSENT_SENSITIVE_FILE defaults to `confirm`, so a
+ * deployment could be labelled 严格 (which promises `deny`) while sensitive files
+ * were in fact still readable with one confirmation.
+ */
+const PERMISSION_DEFAULTS = {
+  ALL_PAIRED_CLIENTS_FULL_ACCESS: "false",
+  OWNER_COMMAND_POLICY: "approval",
+  GIT_COMMAND_POLICY: "approval",
+  DIRECTORY_APPROVAL_FALLBACK: "deny",
+  CONSENT_ABSOLUTE_PATH: "confirm",
+  CONSENT_SENSITIVE_FILE: "confirm",
+};
+
+/** Which preset the current .env matches, or null when it matches none. */
+function detectPermissionLevel(values) {
+  const keys = Object.keys(PERMISSION_LEVELS[0].values);
+  // When full-drive access is on, the Git policy and the directory fallback are
+  // short-circuited upstream and never consulted, so their stored values are dead
+  // config. Comparing them literally would report "custom" for a deployment that
+  // behaves exactly like a preset — which is precisely the confusion this panel
+  // is supposed to remove.
+  const fullDrive = (values.ALL_PAIRED_CLIENTS_FULL_ACCESS ?? "").trim() === "true";
+  const ignored = fullDrive ? new Set(["GIT_COMMAND_POLICY", "DIRECTORY_APPROVAL_FALLBACK"]) : new Set();
+
+  /** Effective value: what the server would use, not what is literally written. */
+  const effective = (key) => {
+    const stored = (values[key] ?? "").trim();
+    return stored === "" ? PERMISSION_DEFAULTS[key] : stored;
+  };
+
+  for (const level of PERMISSION_LEVELS) {
+    const matches = keys.every((key) => {
+      if (ignored.has(key)) return true;
+      return effective(key) === level.values[key];
+    });
+    if (matches) return level.id;
+  }
+  return null;
+}
 
 /** @type {Record<string, {label: string, kind: 'bool'|'int'|'enum'|'list'|'text'|'secret', group: string, help: string, enum?: string[], mask?: boolean}>} */
 const SCHEMA = {
@@ -198,10 +335,10 @@ const GROUP_ORDER = ["身份与访问", "审批策略", "目录与限额", "隧�
  * lines whose keys changed. Losing the operator's comments on every save would
  * make this panel destructive.
  */
-function readEnvFile() {
+function readEnvFile(file = ENV_FILE) {
   let raw = "";
   try {
-    raw = fs.readFileSync(ENV_FILE, "utf8");
+    raw = fs.readFileSync(file, "utf8");
   } catch {
     raw = "";
   }
@@ -228,8 +365,8 @@ function readEnvFile() {
 }
 
 /** Rewrite only the lines for `changes`, leaving everything else byte-identical. */
-function writeEnvChanges(changes) {
-  const { lines } = readEnvFile();
+function writeEnvChanges(changes, file = ENV_FILE) {
+  const { lines } = readEnvFile(file);
   const pending = new Map(Object.entries(changes));
   const out = [];
   for (const line of lines) {
@@ -249,9 +386,9 @@ function writeEnvChanges(changes) {
     for (const [key, value] of pending) out.push(`${key}=${value}`);
   }
   const text = out.join("\r\n");
-  const temporary = `${ENV_FILE}.panel-tmp`;
+  const temporary = `${file}.panel-tmp`;
   fs.writeFileSync(temporary, text, { encoding: "utf8", mode: 0o600 });
-  fs.renameSync(temporary, ENV_FILE);
+  fs.renameSync(temporary, file);
 }
 
 /** Validate one submitted value against the schema entry. Throws on refusal. */
@@ -327,13 +464,14 @@ const MASK = "••••••••";
 
 function probe(port, pathname, timeoutMs = 1200) {
   return new Promise((resolve) => {
+    const startedAt = Date.now();
     const request = http.get({ host: "127.0.0.1", port, path: pathname, timeout: timeoutMs }, (res) => {
       let body = "";
       res.on("data", (chunk) => {
         body += chunk;
         if (body.length > 256 * 1024) request.destroy();
       });
-      res.on("end", () => resolve({ ok: res.statusCode === 200, status: res.statusCode, body }));
+      res.on("end", () => resolve({ ok: res.statusCode === 200, status: res.statusCode, latencyMs: Date.now() - startedAt, body }));
     });
     request.on("timeout", () => {
       request.destroy();
@@ -344,12 +482,98 @@ function probe(port, pathname, timeoutMs = 1200) {
 }
 
 /** Ask the running MCP server for its full diagnostic /health (needs a key). */
+function readAuthorizeEvents(limit = 16) {
+  const candidates = [
+    path.join(ROOT, "oauth-prod", "data", "authorize.log"),
+    path.join(approvalDataDir(), "oauth-prod", "authorize.log"),
+  ];
+  for (const file of candidates) {
+    try {
+      const raw = fs.readFileSync(file, "utf8").trim();
+      if (!raw) continue;
+      const lines = raw.split(/\r?\n/).slice(-limit);
+      const events = [];
+      for (const line of lines) {
+        try {
+          const parsed = JSON.parse(line);
+          events.push({
+            ts: String(parsed.ts ?? ""),
+            result: String(parsed.result ?? "unknown"),
+            redirectHost: String(parsed.redirect_host ?? ""),
+          });
+        } catch {
+          /* skip malformed line */
+        }
+      }
+      return events.reverse();
+    } catch {
+      continue;
+    }
+  }
+  return [];
+}
+
+/**
+ * Strip anything credential-shaped from a log line before it reaches the browser.
+ *
+ * Pattern-based redaction cannot prove absence — a novel secret format would slip
+ * through — so this stays deliberately broad: any long opaque token, any
+ * key=value whose key looks secret, and any JWT-shaped string is masked. The
+ * panel shows logs for diagnosis; it does not need the actual values.
+ */
+function redactLogLine(line) {
+  return String(line)
+    // Authorization headers and bare Bearer tokens.
+    .replace(/(Bearer\s+)[A-Za-z0-9._\-+/=]{8,}/gi, "$1[REDACTED]")
+    // One-time pairing codes.
+    .replace(/(One-time code:\s*)[A-Z0-9-]{4,}/gi, "$1[REDACTED]")
+    // key=value / key: value where the key names a credential.
+    .replace(
+      /\b([A-Z0-9_]*(?:TOKEN|SECRET|PIN|KEY|PASSWORD|CREDENTIAL)[A-Z0-9_]*)\s*[=:]\s*\S+/gi,
+      "$1=[REDACTED]",
+    )
+    // JWTs (three base64url segments) before the generic hex rule.
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "[JWT_REDACTED]")
+    // Long hex (client keys) and long opaque base64url tokens.
+    .replace(/\b[a-f0-9]{40,}\b/gi, "[HEX_REDACTED]")
+    .replace(/\b[A-Za-z0-9_-]{48,}\b/g, "[TOKEN_REDACTED]");
+}
+
+function readDaemonLogs(limit = 28) {
+  const candidates = [
+    path.join(ROOT, "logs", "daemon.log"),
+    path.join(ROOT, "logs", "daemon-win-mcp.log"),
+    path.join(ROOT, "logs", "desktop-mcp.out.log"),
+  ];
+  for (const file of candidates) {
+    try {
+      const stat = fs.statSync(file);
+      const start = Math.max(0, stat.size - 32 * 1024);
+      const fd = fs.openSync(file, "r");
+      const buf = Buffer.alloc(stat.size - start);
+      fs.readSync(fd, buf, 0, buf.length, start);
+      fs.closeSync(fd);
+      const lines = buf
+        .toString("utf8")
+        .split(/\r?\n/)
+        .map((l) => l.trimEnd())
+        .filter(Boolean)
+        .slice(-limit)
+        .map(redactLogLine);
+      if (lines.length > 0) return { source: path.basename(file), lines };
+    } catch {
+      continue;
+    }
+  }
+  return { source: null, lines: [] };
+}
+
 async function probeMcpHealth() {
   // The unauthenticated /health is liveness only by design. The full picture
   // needs a credential, and the panel would rather report "connected, no detail"
   // than hold a key of its own.
   const result = await probe(MCP_PORT, "/health");
-  if (!result.body) return { reachable: false };
+  if (!result.body) return { reachable: false, latencyMs: result.latencyMs };
   let parsed = null;
   try {
     parsed = JSON.parse(result.body);
@@ -358,6 +582,7 @@ async function probeMcpHealth() {
   }
   return {
     reachable: result.ok,
+    latencyMs: result.latencyMs,
     status: parsed.status ?? null,
     service: parsed.service ?? null,
     version: parsed.version ?? null,
@@ -459,6 +684,311 @@ function readPairedClients() {
   } catch {
     return [];
   }
+}
+
+// ---------------------------------------------------------------------------
+// Gemini OAuth accounts
+//
+// Each Google account that connects to Gemini web creates its own custom
+// connector, and Gemini issues a distinct redirect URI per connector. Supporting
+// a second account therefore means registering one more (client_id,
+// redirect_uri) pair — on BOTH processes, because the authorization server
+// decides who may authorize and the bridge decides whose tokens it will accept.
+//
+// The panel owns this list instead of asking the operator to hand-edit two env
+// files: a typo in either file produces a 400 with no useful hint, and the two
+// lists must stay in sync or the second account authorizes and then gets 401.
+// ---------------------------------------------------------------------------
+
+const GEMINI_CLIENT_ID_KEY = "AS_GEMINI_CLIENTS";
+const BRIDGE_CLIENT_IDS_KEY = "BRIDGE_GEMINI_CLIENT_IDS";
+
+/** Parse `client_id|redirect_uri,...` into pairs, tolerating stray whitespace. */
+function parseGeminiClientPairs(raw) {
+  const pairs = [];
+  for (const piece of String(raw ?? "").split(",")) {
+    const entry = piece.trim();
+    if (!entry) continue;
+    const separator = entry.indexOf("|");
+    if (separator <= 0) continue;
+    const clientId = entry.slice(0, separator).trim();
+    const redirectUri = entry.slice(separator + 1).trim();
+    if (clientId && redirectUri) pairs.push({ clientId, redirectUri });
+  }
+  return pairs;
+}
+
+/**
+ * Current registrations, merged from both files.
+ *
+ * The AS file is the source of truth for redirect URIs; the bridge file only
+ * carries client ids. A client present in one file but not the other is reported
+ * as `outOfSync` so the page can offer a one-click repair instead of silently
+ * connecting an account that will fail at the first tool call.
+ */
+function readGeminiAccounts() {
+  const asValues = readEnvFile(AS_ENV_FILE).values;
+  const bridgeValues = readEnvFile(BRIDGE_ENV_FILE).values;
+
+  const pairs = parseGeminiClientPairs(asValues[GEMINI_CLIENT_ID_KEY]);
+  // Fold in the legacy single-value pair so an install that never used the list
+  // still shows its one working account.
+  const legacyId = (asValues.AS_GEMINI_CLIENT_ID ?? "").trim();
+  const legacyUri = (asValues.AS_GEMINI_REDIRECT_URI ?? "").trim();
+  // Compare the full pair, not just the id: the same client may legitimately be
+  // registered with more than one callback, and dropping the legacy one would
+  // silently stop that connector from authorizing.
+  if (
+    legacyId &&
+    legacyUri &&
+    !pairs.some((p) => p.clientId === legacyId && p.redirectUri === legacyUri)
+  ) {
+    pairs.push({ clientId: legacyId, redirectUri: legacyUri, legacy: true });
+  }
+
+  const bridgeIds = new Set(
+    String(bridgeValues[BRIDGE_CLIENT_IDS_KEY] ?? "")
+      .split(",")
+      .map((id) => id.trim())
+      .filter(Boolean),
+  );
+  const legacyBridgeId = (bridgeValues.BRIDGE_GEMINI_CLIENT_ID ?? "").trim();
+  if (legacyBridgeId) bridgeIds.add(legacyBridgeId);
+
+  const accounts = pairs.map((pair) => ({
+    clientId: pair.clientId,
+    redirectUri: pair.redirectUri,
+    legacy: Boolean(pair.legacy),
+    inBridge: bridgeIds.has(pair.clientId),
+    // Only the tail of the Google-issued hash is shown: it is enough to tell two
+    // connectors apart, and the full value is not a secret worth printing.
+    redirectHost: safeHost(pair.redirectUri),
+    redirectTail: String(pair.redirectUri).split("/").pop()?.slice(-12) ?? "",
+  }));
+
+  return {
+    accounts,
+    // Registered on the bridge but not the AS (or vice versa) — a leftover that
+    // can never work and should be cleaned up.
+    orphans: [...bridgeIds].filter((id) => !pairs.some((p) => p.clientId === id)),
+    asFile: AS_ENV_FILE,
+    bridgeFile: BRIDGE_ENV_FILE,
+    legacyInUse: Boolean(legacyId || legacyBridgeId),
+  };
+}
+
+function safeHost(value) {
+  try {
+    return new URL(value).host;
+  } catch {
+    return "";
+  }
+}
+
+/** Serialise pairs back into the env format. Empty list clears the key. */
+function serializeGeminiPairs(pairs) {
+  return pairs.map((pair) => `${pair.clientId}|${pair.redirectUri}`).join(",");
+}
+
+/**
+ * Write the two OAuth env files as one unit.
+ *
+ * A Gemini account only works when it is registered in both: the authorization
+ * server decides who may authorize, the bridge decides whose tokens it accepts.
+ * If the second write failed on its own the operator would be left with an
+ * account that logs in and then 401s on every call, which is far harder to
+ * diagnose than a failed save. So the first file is backed up and restored when
+ * the second write throws.
+ */
+function writeBothEnvFiles({ as, bridge }) {
+  const asBefore = safeReadFile(AS_ENV_FILE);
+  const bridgeBefore = safeReadFile(BRIDGE_ENV_FILE);
+  try {
+    writeEnvChanges(as, AS_ENV_FILE);
+    writeEnvChanges(bridge, BRIDGE_ENV_FILE);
+  } catch (error) {
+    try {
+      restoreFile(AS_ENV_FILE, asBefore);
+      restoreFile(BRIDGE_ENV_FILE, bridgeBefore);
+    } catch {
+      // A failed rollback must not mask the original error.
+    }
+    throw error;
+  }
+}
+
+/**
+ * List subdirectories of one path for the directory picker.
+ *
+ * Directory-only and non-recursive: the panel needs "which folder do I grant",
+ * not a general file browser. Entries that cannot be read (permissions, deleted
+ * mid-listing, junctions pointing nowhere) are skipped rather than failing the
+ * whole listing, because one broken folder should not block navigation.
+ */
+function browseDirectory(target) {
+  const drives = listDrives();
+
+  // No path means "show the drives": that is the only useful root on Windows.
+  if (!target) {
+    return {
+      ok: true,
+      path: "",
+      parent: null,
+      isRoot: true,
+      entries: drives.map((drive) => ({ name: drive, path: drive })),
+    };
+  }
+
+  // Validate the RAW input before path.resolve(), not after: resolve() silently
+  // absolutises a relative path against the server's cwd, so checking the
+  // resolved form let "..\..\Windows" through as a legitimate-looking drive path.
+  // UNC (\\server\share) is rejected too — the allowlist can never accept one.
+  if (!/^[A-Za-z]:(\\|$)/.test(target) && !/^[A-Za-z]:\\/.test(target)) {
+    return { ok: false, error: "只支持带盘符的绝对路径" };
+  }
+  if (target.startsWith("\\\\") || target.startsWith("//")) {
+    return { ok: false, error: "不支持网络共享路径" };
+  }
+
+  let resolved;
+  try {
+    resolved = path.resolve(target);
+  } catch {
+    return { ok: false, error: "路径无效" };
+  }
+  // After resolution it must still be drive-absolute and must not have climbed
+  // above its drive root.
+  if (!/^[A-Za-z]:\\/i.test(resolved)) {
+    return { ok: false, error: "只支持带盘符的绝对路径" };
+  }
+  if (resolved.includes("..")) {
+    return { ok: false, error: "路径不能包含 .." };
+  }
+  if (!fs.existsSync(resolved)) {
+    return { ok: false, error: "目录不存在" };
+  }
+
+  // Compare against the canonical target as well, so a junction cannot be used to
+  // list a location that the path string alone does not name. A drive letter is
+  // the bound: the picker exists to CHOOSE a root to grant, so anything on a
+  // local drive is fair game, but a reparse point that lands on a network share
+  // is not.
+  try {
+    const real = fs.realpathSync.native(resolved);
+    if (/^\\\\/.test(real)) {
+      return { ok: false, error: "该目录指向网络位置，不可用" };
+    }
+  } catch {
+    // realpath fails on some permission states; the existsSync check above already
+    // established usability, so continue rather than blocking the picker.
+  }
+
+  const entries = [];
+  try {
+    for (const item of fs.readdirSync(resolved, { withFileTypes: true })) {
+      if (!item.isDirectory()) continue;
+      // Dot-folders are noise here (and often junction traps).
+      if (item.name.startsWith(".")) continue;
+      entries.push({ name: item.name, path: path.join(resolved, item.name) });
+    }
+  } catch (error) {
+    return { ok: false, error: `无法读取该目录：${error.code ?? error.message}` };
+  }
+  entries.sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
+
+  const parent = path.dirname(resolved);
+  const isRoot = parent === resolved;
+  return {
+    ok: true,
+    path: resolved,
+    // A drive root has no parent folder to go up to; go back to the drive list.
+    parent: isRoot ? "" : parent,
+    isRoot,
+    entries,
+  };
+}
+
+/** Split a comma list, trimming and dropping empties. */
+function parseDirList(raw) {
+  return String(raw ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
+/** Mounted drive roots as "F:\" — the form ALLOWED_DIRS expects. */
+function listDrives() {
+  const drives = [];
+  for (let code = 65; code <= 90; code += 1) {
+    const letter = String.fromCharCode(code);
+    const root = `${letter}:\\`;
+    try {
+      if (fs.existsSync(root)) drives.push(root);
+    } catch {
+      // An unreadable drive is not a drive we may write into.
+    }
+  }
+  return drives;
+}
+
+function safeReadFile(file) {
+  try {
+    return fs.readFileSync(file);
+  } catch {
+    return null;
+  }
+}
+
+function restoreFile(file, contents) {
+  if (contents === null) return;
+  const temporary = `${file}.panel-restore`;
+  fs.writeFileSync(temporary, contents);
+  fs.renameSync(temporary, file);
+}
+
+/** Validate one submitted account. Throws a user-facing message on refusal. */
+function validateGeminiAccount(entry) {
+  if (typeof entry?.clientId !== "string" || typeof entry?.redirectUri !== "string") {
+    throw new Error("client_id 和 redirect_uri 都必须是文本");
+  }
+  const clientId = entry.clientId.trim();
+  const redirectUri = entry.redirectUri.trim();
+  if (!clientId) throw new Error("缺少 client_id");
+  // Gemini issues UUIDs, but an operator may type anything; keep the check to
+  // what the auth server actually requires plus a newline guard, since the value
+  // is written into a line-oriented file.
+  if (!/^[A-Za-z0-9._-]{1,128}$/.test(clientId)) {
+    throw new Error(`client_id 只能是字母、数字、点、下划线或连字符：${clientId}`);
+  }
+  if (!redirectUri) throw new Error("缺少 redirect_uri");
+  if (redirectUri.length > 512) throw new Error("redirect_uri 过长");
+  if (/[\r\n]/.test(redirectUri)) throw new Error("redirect_uri 不能包含换行");
+  // The list is written comma-separated and each entry is `client_id|uri`, so a
+  // comma in either half would silently split one account into two broken ones
+  // (or make the authorization server refuse to start). A '|' in the URI would
+  // likewise be misread as the separator on the next parse.
+  if (redirectUri.includes(",") || redirectUri.includes("|")) {
+    throw new Error("redirect_uri 不能包含逗号或竖线，会破坏注册列表");
+  }
+  // '#' starts a comment for the env parser: everything after it in the line
+  // disappears, silently truncating the account list. Spaces would need quoting
+  // and are never valid in a URL's authority anyway.
+  if (redirectUri.includes("#")) {
+    throw new Error("redirect_uri 不能包含 #，环境变量解析会把 # 之后当成注释");
+  }
+  if (/\s/.test(redirectUri)) {
+    throw new Error("redirect_uri 不能包含空白字符");
+  }
+  let url;
+  try {
+    url = new URL(redirectUri);
+  } catch {
+    throw new Error("redirect_uri 必须是完整的 https 地址");
+  }
+  if (url.protocol !== "https:" || url.username || url.password || redirectUri.includes("*")) {
+    throw new Error("redirect_uri 必须是 https 绝对地址，不能带通配符或账号密码");
+  }
+  return { clientId, redirectUri };
 }
 
 // ---------------------------------------------------------------------------
@@ -781,9 +1311,47 @@ function hostAllowed(req) {
   return ALLOWED_HOSTS.has(host);
 }
 
+/**
+ * Reject a write that a different origin initiated.
+ *
+ * The Host check alone stops DNS rebinding, but a page served from elsewhere can
+ * still POST to 127.0.0.1: browsers allow the request to be *sent* even though
+ * they withhold the response. That is enough to write env files or restart
+ * services, so writes additionally require either no Origin (curl, the page's own
+ * same-origin fetches in older browsers) or an Origin that is this panel.
+ */
+function originAllowed(req) {
+  const origin = req.headers.origin;
+  if (origin === undefined) return true;
+  try {
+    const parsed = new URL(String(origin));
+    return ALLOWED_HOSTS.has(`${parsed.host}`);
+  } catch {
+    return false;
+  }
+}
+
+/** Require a JSON content type for writes, so a plain HTML form cannot post here. */
+function jsonContentType(req) {
+  return /^application\/json\b/i.test(String(req.headers["content-type"] ?? ""));
+}
+
 async function handleApi(req, res, pathname) {
   if (pathname === "/api/state") {
     const { values } = readEnvFile();
+    // Keys that only matter under a particular AUTH_MODE. Showing "PIN 未设置" as
+    // a bare fact made an operator think the PIN they type in the Gemini consent
+    // page was missing: that is a different secret (AS_OWNER_PIN, in
+    // oauth-prod/.env.oauth-as-prod), and AUTH_PIN is not even read while
+    // AUTH_MODE=header. Report the reason instead of the raw absence.
+    const authMode = values.AUTH_MODE || "header";
+    const INACTIVE_REASON = {
+      AUTH_PIN:
+        authMode === "pin"
+          ? null
+          : `当前认证模式是 ${authMode}，此 PIN 不生效。只有 AUTH_MODE=pin 时才需要它。`,
+      MCP_AUTH_TOKEN: null,
+    };
     const fields = Object.entries(SCHEMA).map(([key, entry]) => {
       const raw = values[key] ?? "";
       const isSecret = SECRET_KEYS.has(key);
@@ -794,15 +1362,20 @@ async function handleApi(req, res, pathname) {
         group: entry.group,
         help: entry.help,
         enum: entry.enum ?? null,
+        // Chinese label per stored value; the value itself is what gets written.
+        enumLabels: entry.enum ? (ENUM_LABELS[key] ?? {}) : null,
         isSet: raw.length > 0,
+        inactiveReason: INACTIVE_REASON[key] ?? null,
         value: isSecret ? (raw.length > 0 ? MASK : "") : raw,
         masked: isSecret,
       };
     });
-    const [mcp, auth, bridge] = await Promise.all([
+    const effectivePublicHost = (values.PUBLIC_HOST || values.NGROK_DOMAIN || "").trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+    const [mcp, auth, bridge, tunnel] = await Promise.all([
       probeMcpHealth(),
       probe(AUTH_PORT, "/health"),
       probe(BRIDGE_PORT, "/health"),
+      probe(TUNNEL_METRICS_PORT, "/ready"),
     ]);
     sendJson(res, 200, {
       ok: true,
@@ -811,29 +1384,76 @@ async function handleApi(req, res, pathname) {
       fields,
       services: [
         { name: "MCP 服务", port: MCP_PORT, ...mcp },
-        { name: "OAuth 授权服务", port: AUTH_PORT, reachable: auth.ok },
-        { name: "OAuth 桥接", port: BRIDGE_PORT, reachable: bridge.ok },
+        { name: "OAuth 授权服务", port: AUTH_PORT, reachable: auth.ok, latencyMs: auth.latencyMs },
+        { name: "OAuth 桥接", port: BRIDGE_PORT, reachable: bridge.ok, latencyMs: bridge.latencyMs },
+        { name: "公网隧道", port: TUNNEL_METRICS_PORT, reachable: tunnel.ok, latencyMs: tunnel.latencyMs },
       ],
+      monitor: {
+        checkedAt: new Date().toISOString(),
+        tunnelPort: TUNNEL_METRICS_PORT,
+        tunnelReachable: tunnel.ok,
+        tunnelLatencyMs: tunnel.latencyMs,
+        authorizeEvents: readAuthorizeEvents(16),
+        daemonLogs: readDaemonLogs(28),
+      },
       clients: readPairedClients(),
+      restartPending: fs.existsSync(path.join(ROOT, "logs", "panel-reload.request")),
       capabilities: buildCapabilities(values),
+      permissions: {
+        levels: PERMISSION_LEVELS.map(({ id, label, desc }) => ({ id, label, desc })),
+        active: detectPermissionLevel(values),
+        // Report which raw switches the active level has made moot, so the page can
+        // say "this setting is currently overridden" instead of showing a value
+        // that looks like it is in force.
+        overridden: values.ALL_PAIRED_CLIENTS_FULL_ACCESS === "true"
+          ? ["GIT_COMMAND_POLICY", "DIRECTORY_APPROVAL_FALLBACK"]
+          : [],
+      },
+      directories: {
+        allowed: parseDirList(values.ALLOWED_DIRS),
+        ownerDefault: parseDirList(values.OWNER_DEFAULT_DIRS),
+        fullDrive: values.ALL_PAIRED_CLIENTS_FULL_ACCESS === "true",
+        // Mounted drive letters, so "全盘" can be offered as a concrete checkbox
+        // rather than asking someone to type "F:\" correctly.
+        drives: listDrives(),
+      },
       endpoints: {
         local: `http://127.0.0.1:${MCP_PORT}${values.MCP_ENDPOINT || "/mcp"}`,
-        public: values.PUBLIC_HOST
-          ? `https://${values.PUBLIC_HOST}${values.MCP_ENDPOINT || "/mcp"}`
+        public: effectivePublicHost
+          ? `https://${effectivePublicHost}${values.MCP_ENDPOINT || "/mcp"}`
           : null,
       },
       // Everything the page needs to render "paste this into your client".
       connection: {
-        endpoint: values.PUBLIC_HOST
-          ? `https://${values.PUBLIC_HOST}${values.MCP_ENDPOINT || "/mcp"}`
+        endpoint: effectivePublicHost
+          ? `https://${effectivePublicHost}${values.MCP_ENDPOINT || "/mcp"}`
           : `http://127.0.0.1:${MCP_PORT}${values.MCP_ENDPOINT || "/mcp"}`,
         authHeader: values.AUTH_USER_HEADER || "x-aily-user",
         ownerUserId: values.OWNER_USER_ID || "",
         authMode: values.AUTH_MODE || "pin",
-        publicHost: values.PUBLIC_HOST || "",
-        isPublic: Boolean(values.PUBLIC_HOST),
+        publicHost: effectivePublicHost,
+        isPublic: Boolean(effectivePublicHost),
       },
-      pairing: readLatestPairCode(),
+      // Report only whether a code is outstanding, never the code itself.
+      // The code is a live credential (redeemable until it expires) and this
+      // payload is re-fetched every few seconds by an auto-refreshing page, so
+      // returning it here would spray a usable secret into the browser on a
+      // timer. The explicit /api/pair/status call is where the operator asks
+      // for it, and the redeem flow reads it from the server log itself.
+      pairing: (() => {
+        const latest = readLatestPairCode();
+        return latest
+          ? { pending: !latest.expired, expiresAt: latest.expiresAt, expired: latest.expired }
+          : null;
+      })(),
+      gemini: {
+        ...readGeminiAccounts(),
+        // Shown on the page so the operator can paste the exact same resource URL
+        // into every Gemini connector; all accounts share one issuer/resource.
+        issuer: (readEnvFile(AS_ENV_FILE).values.AS_ISSUER ?? "").trim(),
+        pinConfigured: (readEnvFile(AS_ENV_FILE).values.AS_OWNER_PIN ?? "").length >= 8,
+        resourceUrl: (readEnvFile(AS_ENV_FILE).values.AS_RESOURCE_URL ?? "").trim(),
+      },
     });
     return true;
   }
@@ -846,6 +1466,163 @@ async function handleApi(req, res, pathname) {
       latestCode: latest
         ? { code: latest.code, expiresAt: latest.expiresAt, expired: latest.expired }
         : null,
+    });
+    return true;
+  }
+
+  // Add or replace one Gemini account. Writes BOTH env files so the account is
+  // registered for authorization and accepted by the bridge; a half-registered
+  // account would authorize fine and then fail every tool call with 401.
+  if (pathname === "/api/gemini/pin" && req.method === "POST") {
+    let body;
+    try {
+      body = await readJsonBody(req, 2048);
+    } catch {
+      sendJson(res, 400, { ok: false, error: "无效的 PIN 请求" });
+      return true;
+    }
+    if (typeof body?.pin !== "string" || !/^[A-Za-z0-9_-]{8,128}$/.test(body.pin)) {
+      sendJson(res, 400, { ok: false, error: "PIN 须为 8–128 位字母、数字、下划线或连字符" });
+      return true;
+    }
+    try {
+      fs.accessSync(AS_ENV_FILE, fs.constants.R_OK);
+      writeEnvChanges({ AS_OWNER_PIN: body.pin }, AS_ENV_FILE);
+      sendJson(res, 200, { ok: true, restartRequired: true });
+    } catch {
+      sendJson(res, 500, { ok: false, error: "无法保存 OAuth PIN，请检查授权服务配置文件" });
+    }
+    return true;
+  }
+
+  if (pathname === "/api/gemini/accounts" && req.method === "POST") {
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: error.message });
+      return true;
+    }
+    let account;
+    try {
+      account = validateGeminiAccount(body);
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: error.message });
+      return true;
+    }
+
+    const current = readGeminiAccounts();
+    // Legacy single-value accounts are folded into the list rather than dropped:
+    // filtering them out here would silently unregister the account that is
+    // already working, because AS_GEMINI_CLIENT_ID is cleared in the same write.
+    const pairs = current.accounts.map(({ clientId, redirectUri }) => ({ clientId, redirectUri }));
+    // Key on the full pair, not the client id: one public client may legitimately
+    // be registered with several callbacks, and replacing by id would drop the
+    // other connectors that share it.
+    const existing = pairs.findIndex(
+      (pair) => pair.clientId === account.clientId && pair.redirectUri === account.redirectUri,
+    );
+    if (existing >= 0) pairs[existing] = account;
+    else pairs.push(account);
+
+    const bridgeIds = [
+      ...new Set([
+        ...pairs.map((pair) => pair.clientId),
+        ...current.orphans,
+      ]),
+    ];
+
+    try {
+      writeBothEnvFiles({
+        as: {
+          [GEMINI_CLIENT_ID_KEY]: serializeGeminiPairs(pairs),
+          // The legacy pair is folded into the list above; clearing it avoids the
+          // same account being registered twice under two shapes.
+          AS_GEMINI_CLIENT_ID: "",
+          AS_GEMINI_REDIRECT_URI: "",
+        },
+        bridge: {
+          [BRIDGE_CLIENT_IDS_KEY]: bridgeIds.join(","),
+          BRIDGE_GEMINI_CLIENT_ID: "",
+        },
+      });
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: `写入失败：${error.message}` });
+      return true;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      restartRequired: true,
+      note: "已写入两个 OAuth 环境文件。重启授权服务与桥接后生效。",
+      gemini: readGeminiAccounts(),
+    });
+    return true;
+  }
+
+  // Remove one Gemini account from both files.
+  if (pathname === "/api/gemini/accounts/remove" && req.method === "POST") {
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: error.message });
+      return true;
+    }
+    const clientId = String(body?.clientId ?? "").trim();
+    if (!clientId) {
+      sendJson(res, 400, { ok: false, error: "缺少 clientId" });
+      return true;
+    }
+
+    const current = readGeminiAccounts();
+    const remaining = current.accounts.filter((entry) => entry.clientId !== clientId);
+    if (remaining.length === current.accounts.length) {
+      sendJson(res, 404, { ok: false, error: "没有找到这个 Gemini 账号" });
+      return true;
+    }
+    if (remaining.length === 0) {
+      // An empty list would make the authorization server refuse to start, which
+      // takes the whole Gemini channel down. Refuse rather than surprise them.
+      sendJson(res, 409, {
+        ok: false,
+        error: "至少需要保留一个 Gemini 账号，否则授权服务会无法启动。请先添加新账号再删除旧的。",
+      });
+      return true;
+    }
+
+    // Keep every other id the bridge already knew about: an orphan is still a
+    // registration someone may be about to fix, and dropping it here would make
+    // removing one account quietly clean up unrelated state.
+    const bridgeIds = [
+      ...new Set([
+        ...remaining.map((entry) => entry.clientId),
+        ...current.orphans.filter((id) => id !== clientId),
+      ]),
+    ];
+
+    try {
+      writeBothEnvFiles({
+        as: {
+          [GEMINI_CLIENT_ID_KEY]: serializeGeminiPairs(
+            remaining.map(({ clientId: id, redirectUri }) => ({ clientId: id, redirectUri })),
+          ),
+          AS_GEMINI_CLIENT_ID: "",
+          AS_GEMINI_REDIRECT_URI: "",
+        },
+        bridge: {
+          [BRIDGE_CLIENT_IDS_KEY]: bridgeIds.join(","),
+          BRIDGE_GEMINI_CLIENT_ID: "",
+        },
+      });
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: `写入失败：${error.message}` });
+      return true;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      restartRequired: true,
+      note: "已删除。重启授权服务与桥接后生效。",
+      gemini: readGeminiAccounts(),
     });
     return true;
   }
@@ -901,23 +1678,14 @@ async function handleApi(req, res, pathname) {
 
     const before = readLatestPairCode()?.code ?? null;
 
-    const restarted = await new Promise((resolve) => {
-      runRestart((error, output) => resolve({ error, output }));
-    });
-    if (restarted.error) {
-      sendJson(res, 500, {
-        ok: false,
-        error: `重启服务失败：${restarted.error.message}`,
-      });
-      return true;
-    }
+    queueServiceReload();
 
     // 重启后服务端会先写日志再开放端口；给它时间把新的配对码打出来。
     let fresh = null;
     for (let attempt = 0; attempt < 30; attempt += 1) {
       await new Promise((r) => setTimeout(r, 1000));
       const candidate = readLatestPairCode();
-      if (candidate && candidate.code !== before && !candidate.expired) {
+      if (candidate && candidate.code !== before && !candidate.expired && (await probePairingStatus())?.pairingPending === true) {
         fresh = candidate;
         break;
       }
@@ -952,6 +1720,102 @@ async function handleApi(req, res, pathname) {
     // 注册表把权威列表放在内存里，带外改文件会在下一次写入时被覆盖回去。
     const result = await callLocalAdmin("POST", "/clients/local-revoke", { id: identifier });
     sendJson(res, result.status || 502, result.body);
+    return true;
+  }
+
+  // Browse the filesystem to pick a directory, instead of making the operator
+  // type a Windows path from memory (and get the trailing slash and case wrong).
+  // Read-only, directories only, and never follows a path outside a drive root.
+  if (pathname === "/api/browse") {
+    const target = (new URL(req.url ?? "/", `http://${HOST}`).searchParams.get("path") ?? "").trim();
+    sendJson(res, 200, browseDirectory(target));
+    return true;
+  }
+
+  // Switch permission level by writing the six underlying variables at once.
+  if (pathname === "/api/permissions" && req.method === "POST") {
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: error.message });
+      return true;
+    }
+    const level = PERMISSION_LEVELS.find((entry) => entry.id === body?.level);
+    if (!level) {
+      sendJson(res, 400, { ok: false, error: "未知的权限档位" });
+      return true;
+    }
+    try {
+      writeEnvChanges(level.values);
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: `写入失败：${error.message}` });
+      return true;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      level: level.id,
+      changed: Object.keys(level.values),
+      restartRequired: true,
+      note: `已设为「${level.label}」。重启通道后生效。`,
+    });
+    return true;
+  }
+
+  // Replace the directory allowlist. Accepts the full list, so the page can add
+  // and remove rows without the server having to understand incremental edits.
+  if (pathname === "/api/directories" && req.method === "POST") {
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: error.message });
+      return true;
+    }
+    if (!Array.isArray(body?.allowed)) {
+      sendJson(res, 400, { ok: false, error: "allowed 必须是数组" });
+      return true;
+    }
+    const cleaned = [];
+    for (const raw of body.allowed) {
+      if (typeof raw !== "string") {
+        sendJson(res, 400, { ok: false, error: "目录必须是文本" });
+        return true;
+      }
+      const dir = raw.trim();
+      if (!dir) continue;
+      if (/[\r\n]/.test(dir)) {
+        sendJson(res, 400, { ok: false, error: "目录不能包含换行" });
+        return true;
+      }
+      // A relative entry would be resolved against the server's own cwd, which is
+      // almost never what the operator meant and is hard to notice afterwards.
+      if (!/^[A-Za-z]:[\\/]/.test(dir)) {
+        sendJson(res, 400, { ok: false, error: `目录必须是绝对路径，例如 F:\\MyProjects：${dir}` });
+        return true;
+      }
+      cleaned.push(dir.replace(/[\\/]+$/, (match) => (dir.length <= 3 ? match : "")) || dir);
+    }
+    if (cleaned.length === 0) {
+      sendJson(res, 400, { ok: false, error: "至少需要一个目录" });
+      return true;
+    }
+    const joined = cleaned.join(",");
+    try {
+      // Both keys are written the same way: they are merged at runtime, and
+      // leaving OWNER_DEFAULT_DIRS stale would keep granting paths the operator
+      // just removed.
+      writeEnvChanges({ ALLOWED_DIRS: joined, OWNER_DEFAULT_DIRS: joined });
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: `写入失败：${error.message}` });
+      return true;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      allowed: cleaned,
+      restartRequired: true,
+      note: "目录已更新。重启通道后生效。",
+    });
     return true;
   }
 
@@ -1017,38 +1881,16 @@ async function handleApi(req, res, pathname) {
   if (pathname === "/api/restart" && req.method === "POST") {
     // Deliberately explicit: this drops every connected client for a few
     // seconds, so it never happens as a side effect of saving.
-    runRestart((error, output) => {
-      if (error) {
-        sendJson(res, 500, { ok: false, error: error.message, output });
-      } else {
-        sendJson(res, 200, { ok: true, output });
-      }
-    });
+    queueServiceReload();
+    sendJson(res, 202, { ok: true });
     return true;
   }
 
   return false;
 }
 
-/** Restart through the same wrapper the desktop shortcut uses. */
-function runRestart(callback) {
-  const script = path.join(ROOT, "scripts", "desktop-tunnel.ps1");
-  execFile(
-    "powershell.exe",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Action", "Stop"],
-    { timeout: 60_000, windowsHide: true },
-    (stopError, stopOut) => {
-      execFile(
-        "powershell.exe",
-        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Action", "Start"],
-        { timeout: 120_000, windowsHide: true },
-        (startError, startOut) => {
-          const output = `${stopOut ?? ""}${startOut ?? ""}`.trim();
-          callback(stopError || startError || null, output);
-        },
-      );
-    },
-  );
+function queueServiceReload() {
+  fs.writeFileSync(path.join(ROOT, "logs", "panel-reload.request"), "", { flag: "a" });
 }
 
 const server = http.createServer(async (req, res) => {
@@ -1067,6 +1909,24 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/health") {
       sendJson(res, 200, { ok: true, service: "winmcp-panel", status: "ok" });
       return;
+    }
+    // Origin is checked on EVERY /api request, not just writes. A cross-origin
+    // page cannot read the response, but it can still trigger a GET whose side
+    // effect is information disclosure in the server's own logs, and /api/browse
+    // enumerates the filesystem. The Host check stops DNS rebinding; this stops a
+    // page on another origin from driving the API through the operator's browser.
+    if (url.pathname.startsWith("/api/") && !originAllowed(req)) {
+      sendJson(res, 403, { ok: false, error: "拒绝来自其他站点的请求" });
+      return;
+    }
+    // Writes additionally must be JSON, so a plain HTML form cannot post here.
+    // Every write goes through both checks, not just the new Gemini routes: the
+    // existing save/restart/revoke endpoints had the same exposure.
+    if (url.pathname.startsWith("/api/") && req.method !== "GET" && req.method !== "HEAD") {
+      if (!jsonContentType(req)) {
+        sendJson(res, 415, { ok: false, error: "写入请求必须使用 application/json" });
+        return;
+      }
     }
     if (url.pathname.startsWith("/api/")) {
       const handled = await handleApi(req, res, url.pathname);

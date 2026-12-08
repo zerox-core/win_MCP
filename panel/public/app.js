@@ -1,17 +1,30 @@
-// WinMCP 接入面板
-//
-// 面向「想把 AI 客户端连上来」的人。
-// 关键设计：不把内部机制（配对码、日志、密钥摘要）泄漏给用户。
+// WinMCP 本地通道工作台（零外链，仅本机回环）
 
 const el = (id) => document.getElementById(id);
-const stateBadge = el("status");
 
-let lastState = null;
-let clientKind = "chat";
+const ui = {
+  tab: "overview",
+  theme: "dark",
+  // Two ways in, and only two: a connector that speaks MCP natively, or a model
+  // that only has HTTP and must be handed the JSON-RPC protocol.
+  mode: "connector", // connector | manual
+  logFilter: "all",
+  label: "cloud-agent-01",
+  hostOverride: null,
+  issuedKey: null,
+  issuedLabel: null,
+  wizStep: 0,
+  wizTransport: "cloudflare", // cloudflare | ngrok | local
+  lastState: null,
+  configRenderedOnce: false,
+  confirmAction: null,
+  // Set while the operator is adding a Gemini account, so a half-typed form
+  // survives the 4-second refresh instead of being wiped under their cursor.
+  geminiDraft: null,
+};
 
-// ---------------------------------------------------------------------------
-// 小工具
-// ---------------------------------------------------------------------------
+const mcpWave = Array.from({ length: 36 }, () => 2);
+const tunWave = Array.from({ length: 36 }, () => 10);
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({
@@ -20,12 +33,12 @@ function escapeHtml(value) {
 }
 
 let toastTimer = null;
-function toast(message, kind = "ok") {
+function toast(message) {
   const node = el("toast");
   node.textContent = message;
-  node.className = `toast show ${kind}`;
+  node.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { node.className = "toast"; }, 3000);
+  toastTimer = setTimeout(() => { node.classList.remove("show"); }, 2300);
 }
 
 async function copyText(value, label = "已复制") {
@@ -42,7 +55,7 @@ async function copyText(value, label = "已复制") {
     let ok = false;
     try { ok = document.execCommand("copy"); } catch { ok = false; }
     area.remove();
-    toast(ok ? label : "复制失败，请手动选中复制", ok ? "ok" : "error");
+    toast(ok ? label : "复制失败，请手动复制");
     return ok;
   }
 }
@@ -51,13 +64,26 @@ function relativeTime(iso) {
   if (!iso) return "从未使用";
   const then = new Date(iso).getTime();
   if (Number.isNaN(then)) return "未知";
-  const min = Math.floor(Math.max(0, Date.now() - then) / 60000);
-  if (min < 1) return "刚刚";
+  const sec = Math.floor(Math.max(0, Date.now() - then) / 1000);
+  if (sec < 60) return sec < 5 ? "刚刚" : `${sec} 秒前`;
+  const min = Math.floor(sec / 60);
   if (min < 60) return `${min} 分钟前`;
   const hour = Math.floor(min / 60);
   if (hour < 24) return `${hour} 小时前`;
   const day = Math.floor(hour / 24);
   return day < 30 ? `${day} 天前` : new Date(iso).toLocaleDateString();
+}
+
+function openConfirm(title, desc, onConfirm) {
+  el("modal-title").textContent = title;
+  el("modal-desc").textContent = desc;
+  ui.confirmAction = onConfirm;
+  el("modal-bg").hidden = false;
+}
+
+function closeConfirm() {
+  el("modal-bg").hidden = true;
+  ui.confirmAction = null;
 }
 
 async function getState() {
@@ -66,474 +92,1273 @@ async function getState() {
   return response.json();
 }
 
-// ---------------------------------------------------------------------------
-// 1. 服务状态
-// ---------------------------------------------------------------------------
-
-function renderOverview(data) {
-  const host = el("overview");
-  const mcp = data.services.find((s) => s.name === "MCP 服务");
-  const running = Boolean(mcp?.reachable);
-
-  if (!running) {
-    host.innerHTML = `
-      <div class="verdict bad">
-        <span class="dot"></span>
-        <div>
-          <strong>服务没有运行</strong>
-          <p>下面生成的配置暂时用不了。先双击桌面上的「启动 WinMCP」，再回来刷新。</p>
-        </div>
-      </div>`;
-    return;
-  }
-
-  host.innerHTML = `
-    <div class="verdict ok">
-      <span class="dot"></span>
-      <div>
-        <strong>正在运行，可以接入</strong>
-        <p>${data.connection.isPublic
-          ? "任何地方的客户端都能连（需要钥匙）。"
-          : "只有这台电脑上的客户端能连。"}</p>
-      </div>
-    </div>
-    <div class="endpoint-row">
-      <code>${escapeHtml(data.connection.endpoint)}</code>
-      <button type="button" class="copy" data-copy-text="${escapeHtml(data.connection.endpoint)}">复制</button>
-    </div>`;
+function envVal(key, fallback = "") {
+  const f = ui.lastState?.fields?.find((x) => x.key === key);
+  return f?.value ?? fallback;
 }
 
-// ---------------------------------------------------------------------------
-// 2. 生成配置 —— 核心流程
-//
-// 两条出路，都在面板内完成，不需要用户理解配对码是什么：
-//   A. 已有连接时：让已连的客户端授权（不断线）
-//   B. 都不想动：重启服务直接拿（断线几秒）
-// ---------------------------------------------------------------------------
-
-/** 生成给用户的完整接入说明（对话式客户端）。 */
-function buildChatPayload({ endpoint, key, headerName, identity }) {
-  return `请按下面的信息接入 WinMCP 服务（客户端名称：${identity}）
-
-连接方式：Streamable HTTP
-服务器地址：${endpoint}
-
-请求头：
-  Authorization: Bearer ${key}
-  ${headerName}: ${identity}
-
-接入后请自检：调用 WinMCP 的 ping 工具，返回 pong 就说明连上了。
-注意：上面的密钥是这台设备的专属凭据，请勿外传。`;
+function currentHost() {
+  if (ui.hostOverride !== null) return ui.hostOverride;
+  return ui.lastState?.connection?.publicHost || "";
 }
 
-function buildConfigPayload({ endpoint, key, headerName, identity }) {
-  return JSON.stringify(
-    {
-      mcpServers: {
-        winmcp: {
-          type: "streamable-http",
-          url: endpoint,
-          headers: {
-            Authorization: `Bearer ${key}`,
-            [headerName]: identity,
-          },
-        },
-      },
-    },
-    null,
-    2,
-  );
+function currentEndpoint() {
+  const h = currentHost().trim().replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+  if (h) return `https://${h}/mcp`;
+  return ui.lastState?.endpoints?.local || "http://127.0.0.1:3000/mcp";
 }
 
-function renderProvisionSuccess(payload) {
-  const host = el("provision-result");
-  host.hidden = false;
-
-  const key = payload.clientKey;
-  const identity = payload.client?.label ?? el("new-label")?.value?.trim() ?? "muse2";
-  // 服务端回显的 mcpEndpoint 是按 MCP_PROTOCOL 推的，公网场景下会是 http://，
-  // 但 Cloudflare 前面只能是 https。以面板自己算的 endpoint 为准（它知道
-  // PUBLIC_HOST 存在就意味着走 TLS），否则用户复制到客户端会连不上。
-  const endpoint = lastState?.connection?.endpoint || payload.mcpEndpoint || "";
-  const headerName = lastState?.connection.authHeader || "x-aily-user";
-
-  const isChat = clientKind === "chat";
-  const text = isChat
-    ? buildChatPayload({ endpoint, key, headerName, identity })
-    : buildConfigPayload({ endpoint, key, headerName, identity });
-
-  const whereToPaste = isChat
-    ? "粘到哪里：打开这个客户端的「添加 MCP / 连接器」界面，把上面的内容填进对应栏目；支持整段导入的客户端，直接整段粘贴即可。"
-    : "粘到哪里：打开这个客户端的 MCP 配置文件（如 claude_desktop_config.json，或在设置里找 MCP Servers），整段粘贴保存，然后重启客户端。";
-
-  host.innerHTML = `
-    <div class="provision-banner">
-      <strong>已为「${escapeHtml(identity)}」生成配置</strong>
-      <p>下面的钥匙只显示这一次，关掉页面就找不回来了。现在复制。</p>
-    </div>
-
-    <p class="paste-hint">${escapeHtml(whereToPaste)}</p>
-
-    <div class="copy-hero">
-      <button type="button" class="primary wide" data-copy-id="main-payload">
-        一键复制完整接入信息
-      </button>
-      <pre id="main-payload" class="payload">${escapeHtml(text)}</pre>
-    </div>
-
-    <details class="secondary">
-      <summary>需要逐项填写？展开单独复制</summary>
-      <div class="field-copy-list">
-        <div class="field-copy">
-          <span>服务器地址</span>
-          <code>${escapeHtml(endpoint)}</code>
-          <button type="button" class="copy" data-copy-text="${escapeHtml(endpoint)}">复制</button>
-        </div>
-        <div class="field-copy">
-          <span>Authorization</span>
-          <code>Bearer ${escapeHtml(key)}</code>
-          <button type="button" class="copy" data-copy-text="Bearer ${escapeHtml(key)}">复制</button>
-        </div>
-        <div class="field-copy">
-          <span>${escapeHtml(headerName)}</span>
-          <code>${escapeHtml(identity)}</code>
-          <button type="button" class="copy" data-copy-text="${escapeHtml(identity)}">复制</button>
-        </div>
-      </div>
-    </details>
-
-    <div class="next-steps">
-      <strong>接入后怎么确认成功</strong>
-      <p>在客户端里让它调用 <code>ping</code>，返回 <code>pong</code> 就通了。如果报错，看下面「这台电脑允许 AI 做什么」里哪一项没开。</p>
-    </div>`;
+function parseDirList(raw) {
+  return String(raw ?? "")
+    .split(",")
+    .map((d) => d.trim())
+    .filter(Boolean);
 }
 
 /**
- * 需要一次授权确认。
+ * Union of the two directory settings, de-duplicated.
  *
- * 用户此时不知道「配对码」是什么，也不知道为什么还要去别的客户端说话——
- * 所以先解释原因（是安全机制，不是出错），再给两条都能走通的路。
+ * ALLOWED_DIRS and OWNER_DEFAULT_DIRS are usually configured with the same
+ * paths, so concatenating them printed every directory twice and made the list
+ * look corrupted. Compare case-insensitively because Windows paths are.
+ *
+ * Whole-drive roots are dropped when a sub-path of that drive is also listed:
+ * "F:\" already grants everything under it, so printing both suggests the list
+ * is longer than the access actually is.
  */
-function renderProvisionNeedsAuth() {
-  const host = el("provision-result");
-  host.hidden = false;
+function getAllowedDirsText() {
+  const seen = new Set();
+  const out = [];
+  for (const dir of [...parseDirList(envVal("ALLOWED_DIRS")), ...parseDirList(envVal("OWNER_DEFAULT_DIRS"))]) {
+    const key = dir.toLowerCase().replace(/[\\/]+$/, "");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(dir);
+  }
+  return out.length ? out.join(", ") : "（以当前 .env 配置为准）";
+}
+
+/**
+ * Same list, but summarised for the overview card.
+ *
+ * When every mounted drive is allowed, the useful fact is "全盘" plus which
+ * drives — not a comma string where "F:\" happens to appear between two deep
+ * paths. Returns display text and a flag so the caller can style it.
+ */
+function getAllowedDirsSummary() {
+  const text = getAllowedDirsText();
+  const list = text.startsWith("（") ? [] : parseDirList(text);
+  const drives = ui.lastState?.directories?.drives || [];
+
+  // A root entry is "F:\" or "F:/" — three characters or fewer.
+  const roots = list.filter((d) => /^[A-Za-z]:[\\/]?$/.test(d.trim()));
+  const nonRoots = list.filter((d) => !/^[A-Za-z]:[\\/]?$/.test(d.trim()));
+  const driveLetter = (p) => String(p).trim().slice(0, 2).toUpperCase();
+
+  // Sub-paths sitting under a whole-drive grant are redundant; drop them from the
+  // "also has" count so it reflects distinct access, not list length.
+  const redundant = nonRoots.filter((p) => roots.some((r) => driveLetter(r) === driveLetter(p)));
+  const extras = nonRoots.filter((p) => !roots.some((r) => driveLetter(r) === driveLetter(p)));
+
+  const allDrivesGranted = drives.length > 0 && drives.every((drive) =>
+    roots.some((r) => driveLetter(r) === driveLetter(drive)),
+  );
+
+  if (allDrivesGranted) {
+    return { text: `全盘 ${drives.map((d) => d.replace(/[\\/]+$/, "")).join("、")}（全部本机磁盘）`, fullDrive: true, list };
+  }
+  if (roots.length) {
+    const driveList = roots.map((r) => r.replace(/[\\/]+$/, "")).join("、");
+    const extraText = extras.length
+      ? ` · 另有 ${extras.map((p) => p.replace(/[\\/]+$/, "")).join("、")}`
+      : "";
+    return { text: `整盘 ${driveList}${extraText}`, fullDrive: true, list, redundant: redundant.length };
+  }
+  return { text, fullDrive: false, list };
+}
+
+// ---------------------------------------------------------------------------
+// 1. 两种接入形态的内容构造
+//
+// 设计取舍：这里只有两条路，因为用户面对的真实分叉只有两条——
+//   connector：面向即将接入的大模型，交给它一份自包含的判断与调用准则。
+//   manual   ：无连接器时的纯变量清单 + 仓库教程路径 + JSON-RPC 示例。
+// ---------------------------------------------------------------------------
+
+function getConnectionContext() {
+  return {
+    ep: currentEndpoint(),
+    label: ui.issuedLabel || ui.label.trim() || "cloud-agent-01",
+    // The freshly minted key lives in this JS variable only, never in storage.
+    // It has to be rendered to the operator so it can be copied once — that is
+    // the whole point of the mint button — so its protection is the panel being
+    // loopback-only and the value being cleared when the page is reloaded.
+    key: ui.issuedKey || "<点击下方签发按钮后自动注入 64 位独立密钥>",
+    headerName: ui.lastState?.connection?.authHeader || "x-aily-user",
+    dirs: getAllowedDirsText(),
+    gemini: ui.lastState?.gemini || null,
+    minted: Boolean(ui.issuedKey),
+  };
+}
+
+function buildManualExamples(label) {
+  const initJson = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: "2025-03-26",
+      capabilities: {},
+      clientInfo: { name: label, version: "1.0.0" },
+    },
+  }, null, 2);
+  const pingJson = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "tools/call",
+    params: { name: "ping", arguments: {} },
+  }, null, 2);
+  return { initJson, pingJson };
+}
+
+function buildConnectorPrompt() {
+  const { ep, label, key, headerName, dirs, gemini } = getConnectionContext();
+
+  const lines = [
+    "# 接入本机 WinMCP 通道",
+    "",
+    "你正在接入一台 Windows 主机暴露的 WinMCP（Streamable HTTP MCP 服务），用于读写受控目录、检索代码与执行开发工具链。以下参数由机主面板实时生成，请直接用于建立连接：",
+    "",
+    `- **MCP 端点**：\`${ep}\``,
+    `- **Authorization**：\`Bearer ${key}\``,
+    `- **身份请求头**：\`${headerName}: ${label}\``,
+    `- **已授权工作目录**：\`${dirs}\``,
+    "",
+    "## 怎么判断走哪条路",
+    "",
+    "根据你当前的运行环境与能力，**自行选择对应路径执行，不要反问用户**：",
+    "",
+    "1. **有 MCP 连接器（优先让客户端托管）**",
+    "   适用场景：你所在的对话平台已通过连接器为你挂载了 WinMCP 工具，或客户端支持自定义 MCP 配置（Gemini 网页版、Aily、豆包、Claude Desktop、Cursor、Cline）。",
+    "   - 若当前上下文里已经出现 WinMCP 工具，直接调用即可。",
+    "   - 若尚未挂载但客户端提供连接器配置入口，将上方「MCP 端点」「Authorization」「身份请求头」填入客户端设置，由客户端自动完成握手、会话维持与工具发现。",
+  ];
+
+  if (gemini?.resourceUrl) {
+    lines.push(
+      `   - **Gemini 网页端补充**：OAuth 资源地址填 \`${gemini.resourceUrl}\`，客户端密钥留空（走机主预注册的公有客户端），授权页输入机主 PIN，多账号共用同一地址。`,
+    );
+  }
+
+  lines.push(
+    "",
+    "2. **没有连接器，仅支持发 HTTP 请求（手调 JSON-RPC 2.0）**",
+    "   适用场景：你是纯 API 模型、代码沙盒，或仅提供通用 HTTP 请求工具的编排平台。",
+    `   - 向 \`POST ${ep}\` 发送 JSON-RPC 2.0 请求，请求头必须带齐 \`Authorization: Bearer ${key}\`、\`${headerName}: ${label}\`、\`Content-Type: application/json\`、\`Accept: application/json, text/event-stream\`。`,
+    "   - 严格按顺序初始化：",
+    "     1. 发送 `initialize`（`protocolVersion: \"2025-03-26\"`）。若响应头返回 `Mcp-Session-Id`，后续所有请求必须原样回传该头，否则服务端会判会话丢失。",
+    "     2. 发送 `tools/call` 调用 `ping` 验证链路。",
+    "     3. 发送 `tools/list` 拉取完整工具定义与参数约束。",
+    "   - 响应可能是 `application/json` 或 `text/event-stream`。遇到 SSE 流时，必须提取并拼接所有 `data: ` 行的 JSON 内容再解析 `result`，切忌只读第一行导致长响应截断。",
+    "",
+    "**核心禁令：绝对不要因为初始上下文里看不到工具列表就直接宣布接入失败或无权访问。只要你还能发起 HTTP 请求，或拿到了上述连接参数，就必须先按协议发起一次探测（握手、`ping`、`tools/list`），以真实返回结果作为判断依据。**",
+    "",
+    "## 常见边界与真实限制",
+    "",
+    "执行任务前先明确这套环境的真实约束，避免误判故障：",
+    "",
+    "- **部分客户端不声明 elicitation 能力**：部分宿主在握手时不声明 `elicitation` 能力，导致服务端无法向用户发起交互式审批。此时需要审批的操作会被服务端直接拒绝，客户端常表现为「工具不可用」或调用失败——这并非断网或服务端宕机，应如实向用户说明原因。",
+    `- **越界目录与敏感操作走审批**：常规文件操作严格限定在 \`${dirs}\` 内（\`todo_write\`、\`todo_read\` 不受目录限制）。访问范围外路径或执行高风险命令时会触发审批拦截。`,
+    "- **审批拦截红线**：一旦返回 `DIRECTORY_APPROVAL_REQUIRED` 或 `APPROVAL_REQUIRED`，**必须立即停手**，把待确认路径、命令原文及提示内容**原样转述给用户**等待放行。**严禁**私自换路径写法、拆小参数、换等效命令或换工具重试来绕过审批。",
+    "- **长命令超时被杀**：命令执行受服务端超时阈值限制，耗时构建、全量安装、大范围扫描或长期阻塞监听进程可能中途被强杀。执行前应缩小范围、拆步执行并控制输出。",
+    "",
+    "## 调用准则",
+    "",
+    "1. **先探活，再干活**：连上后先调 `ping`，拿到 `pong` 再开始作业；若握手或 `ping` 失败，原样附带状态码与错误原文汇报，不要盲目猜测。",
+    "2. **严格按 Schema 传参**：WinMCP 多数工具采用 `action` 枚举分发设计（如 `workspace_context`、`git_workflow`、`node_development`、`python_development`、`manage_text_transfer` 等），不同 `action` 对应不同必填字段。调用前必须读取 `tools/list` 返回的 `inputSchema`，按真实字段名与枚举值传参，严禁凭记忆编造参数名。",
+    "3. **按优先级选用工具**：读代码与检索用 `workspace_context`、`read_file`、`search_content`；改代码用 `edit_file`、`apply_patch`（避免整文件覆写），超过 48 KiB 的大文本走 `manage_text_transfer` 分块校验；构建、测试与 Git 优先走 `node_development`、`python_development`、`git_workflow`，仅在结构化工具未覆盖时再用 `execute_command`。",
+    "4. **严守凭证安全**：严禁在回复文本、代码注释、提交信息或日志中回显 `Bearer` 密钥原文。",
+  );
+
+  return lines.join("\n");
+}
+
+function buildManualSummary() {
+  const { ep, label, key, headerName, dirs } = getConnectionContext();
+  const { initJson, pingJson } = buildManualExamples(label);
+  return [
+    "无连接器时按此配置，完整教程见：docs/connection-guide.md",
+    "",
+    `端点 URL: ${ep}`,
+    `Authorization: Bearer ${key}`,
+    `身份头: ${headerName}: ${label}`,
+    `授权目录: ${dirs}`,
+    "内容类型: Content-Type: application/json",
+    "接受类型: Accept: application/json, text/event-stream",
+    "",
+    "initialize 示例:",
+    initJson,
+    "",
+    "ping 示例:",
+    pingJson,
+  ].join("\n");
+}
+
+function buildJsonConfig() {
+  const { ep, label, key, headerName } = getConnectionContext();
+  return JSON.stringify({
+    mcpServers: {
+      winmcp: {
+        type: "streamable-http",
+        url: ep,
+        headers: {
+          Authorization: `Bearer ${key}`,
+          [headerName]: label,
+        },
+      },
+    },
+  }, null, 2);
+}
+
+function buildContent() {
+  if (ui.mode === "manual") return buildManualSummary();
+  return buildConnectorPrompt();
+}
+
+// ---------------------------------------------------------------------------
+// 2. 波形图 & 总览渲染
+// ---------------------------------------------------------------------------
+
+function drawWave() {
+  const canvas = el("wave-canvas");
+  const ctx = canvas?.getContext?.("2d");
+  if (!canvas || !ctx) return;
+  const r = canvas.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.floor(r.width * dpr);
+  canvas.height = Math.floor(r.height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, r.width, r.height);
+
+  const plot = (arr, col, maxV) => {
+    ctx.beginPath();
+    arr.forEach((v, i) => {
+      const x = (i / (arr.length - 1)) * r.width;
+      const y = r.height - 8 - Math.min(1, v / maxV) * (r.height - 18);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+  };
+  const primaryCol = ui.theme === "dark" ? "#f4f4f6" : "#18181b";
+  plot(tunWave, "#30d158", 40);
+  plot(mcpWave, primaryCol, 40);
+}
+
+const SVC_DESCS = {
+  "MCP 服务": "核心工具与 Streamable HTTP",
+  "OAuth 授权服务": "PKCE S256 · AS_OWNER_PIN",
+  "OAuth 桥接": "mcp:full 令牌内省代理",
+  "公网隧道": "Cloudflare /ready 探活",
+};
+
+function renderOverview(data) {
+  const services = Array.isArray(data.services) ? data.services : [];
+  const mcpSvc = services.find((s) => s.name === "MCP 服务");
+  const tunSvc = services.find((s) => s.name === "公网隧道");
+
+  if (mcpSvc) {
+    mcpWave.push(mcpSvc.reachable ? (mcpSvc.latencyMs ?? 2) : 0);
+    mcpWave.shift();
+  }
+  if (tunSvc) {
+    tunWave.push(tunSvc.reachable ? (tunSvc.latencyMs ?? 10) : 0);
+    tunWave.shift();
+  }
+  el("rtt-label").textContent = `MCP ${mcpSvc?.reachable ? (mcpSvc.latencyMs ?? 0) + "ms" : "离线"} · 隧道 ${tunSvc?.reachable ? (tunSvc.latencyMs ?? 0) + "ms" : "离线"}`;
+
+  const ep = currentEndpoint();
+  el("ep-display").textContent = ep;
+
+  const nodes = services.map((s) => ({
+    name: s.name,
+    desc: SVC_DESCS[s.name] || "本地服务",
+    port: `127.0.0.1:${s.port}`,
+    up: Boolean(s.reachable),
+    ms: s.reachable ? (typeof s.latencyMs === "number" ? `${s.latencyMs}ms` : "OK") : "离线",
+  }));
+  nodes.push({
+    name: data.connection?.isPublic ? "公网网关" : "本机入口",
+    desc: currentHost() || "仅 127.0.0.1 访问",
+    port: data.connection?.isPublic ? "HTTPS / TLS" : "LOOPBACK",
+    up: Boolean(mcpSvc?.reachable) && (!data.connection?.isPublic || Boolean(tunSvc?.reachable)),
+    ms: data.connection?.isPublic ? "HTTPS" : "LOCAL",
+  });
+
+  const upCount = nodes.filter((n) => n.up).length;
+  const chip = el("sys-chip");
+  const txt = el("sys-text");
+  if (upCount === nodes.length) {
+    chip.className = "status-chip";
+    txt.textContent = `${upCount}/${nodes.length} 在线 · 44 工具`;
+  } else if (mcpSvc?.reachable) {
+    chip.className = "status-chip warn";
+    txt.textContent = `${upCount}/${nodes.length} 部分离线`;
+  } else {
+    chip.className = "status-chip bad";
+    txt.textContent = "MCP 核心离线";
+  }
+
+  el("service-grid").innerHTML = nodes.map((n) => `
+    <div class="svc-card ${n.up ? "" : "down"}">
+      <div class="svc-top">
+        <span class="svc-name">${escapeHtml(n.name)}</span>
+        <span class="svc-ms">${escapeHtml(n.ms)}</span>
+      </div>
+      <div class="svc-desc" title="${escapeHtml(n.desc)}">${escapeHtml(n.desc)}</div>
+      <div class="svc-port">${escapeHtml(n.port)}</div>
+    </div>`).join("");
+
+  const readMb = Math.round((Number(envVal("MAX_READ_BYTES", 10485760)) || 10485760) / 1024 / 1024);
+  const timeoutS = Math.round((Number(envVal("COMMAND_TIMEOUT_MS", 30000)) || 30000) / 1000);
+  const dirSummary = getAllowedDirsSummary();
+  // The permission level is the single fact that explains every approval
+  // question, so it leads with a badge instead of hiding in a variable name.
+  const levelLabel = (data.permissions?.levels || []).find((l) => l.id === data.permissions?.active)?.label;
+  el("kv-grid").innerHTML = `
+    <div class="kv-item"><span class="kv-k">权限档位</span><span class="kv-v ${levelLabel ? "" : "muted"}">${escapeHtml(levelLabel || "自定义")}</span></div>
+    <div class="kv-item"><span class="kv-k">认证模式</span><span class="kv-v">${escapeHtml(envVal("AUTH_MODE", "header"))}</span></div>
+    <div class="kv-item"><span class="kv-k">命令策略</span><span class="kv-v">${envVal("OWNER_COMMAND_POLICY") === "direct" ? "机主免审" : "每次审批"}</span></div>
+    <div class="kv-item"><span class="kv-k">读取上限 / 超时</span><span class="kv-v">${readMb}MB · ${timeoutS}s</span></div>
+    <div class="kv-item kv-wide">
+      <span class="kv-k">授权目录${dirSummary.fullDrive ? ' <span class="pill-tag ok">全盘</span>' : ""}</span>
+      <span class="kv-v kv-wrap" title="${escapeHtml(getAllowedDirsText())}">${escapeHtml(dirSummary.text)}</span>
+    </div>`;
+
+  const clients = data.clients || [];
+  el("cli-count").textContent = `${clients.length} 台`;
+  el("cli-tbody").innerHTML = clients.length
+    ? clients.map((c) => `
+        <tr>
+          <td><strong>${escapeHtml(clientNote("paired", c.id) || c.label || "(未命名)")}</strong><div class="mono" style="color:var(--muted);">${escapeHtml(String(c.id).slice(0, 14))}…</div></td>
+          <td class="mono" style="color:var(--sec);">${escapeHtml(relativeTime(c.lastUsedAt))}</td>
+          <td class="r">
+            <button type="button" class="btn-sm" data-copy-text="${escapeHtml(c.id)}" style="height:24px;padding:0 8px;">ID</button>
+            <button type="button" class="btn-sm" data-paired-note="${escapeHtml(c.id)}">备注</button>
+            <button type="button" class="btn-sm danger" data-revoke-id="${escapeHtml(c.id)}" data-revoke-label="${escapeHtml(c.label || "未命名")}" style="height:24px;padding:0 8px;">吊销</button>
+          </td>
+        </tr>`).join("")
+    : `<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:16px;">暂无已接入客户端</td></tr>`;
+
+  const RESULT_META = {
+    code_issued: { text: "已授权", ok: true },
+    wrong_pin: { text: "PIN 错误", ok: false },
+    denied: { text: "已拒绝", ok: false },
+    rate_limited: { text: "429 限流", ok: false },
+  };
+  const events = data.monitor?.authorizeEvents ?? [];
+  el("audit-tbody").innerHTML = events.length
+    ? events.slice(0, 5).map((e) => {
+        const m = RESULT_META[e.result] || { text: e.result, ok: false };
+        return `
+          <tr>
+            <td><span class="pill-tag ${m.ok ? "ok" : "err"}">${escapeHtml(m.text)}</span></td>
+            <td class="mono" style="max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(e.redirectHost || "-")}</td>
+            <td class="r mono" style="color:var(--muted);">${escapeHtml(relativeTime(e.ts))}</td>
+          </tr>`;
+      }).join("")
+    : `<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:14px;">暂无近期 OAuth 授权记录</td></tr>`;
+
+  const allLines = data.monitor?.daemonLogs?.lines || [];
+  const filtered = allLines.filter((line) => {
+    if (ui.logFilter === "all") return true;
+    const low = line.toLowerCase();
+    if (ui.logFilter === "tunnel") return low.includes("tunnel") || low.includes("cloudflared") || low.includes("ngrok") || low.includes("ready");
+    if (ui.logFilter === "warn") return low.includes("error") || low.includes("warn") || low.includes("fail") || low.includes("401") || low.includes("429");
+    return true;
+  });
+  el("log-term").textContent = filtered.length ? filtered.join("\n") : "暂无符合条件的日志";
+
+  drawWave();
+}
+
+/**
+ * Non-reversible fingerprint of a render's inputs.
+ *
+ * Used as "did anything change" marker on DOM elements. It must not be the
+ * values themselves: `dataset` writes are visible in the DOM, and one of the
+ * inputs is the freshly minted bearer key. A cheap hash gives the same
+ * comparison without leaving the secret in an attribute.
+ */
+function fingerprint(parts) {
+  const text = JSON.stringify(parts);
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36) + ":" + text.length;
+}
+
+function renderManualPanel(ctx) {
+  const host = el("manual-panel");
+  const sig = fingerprint([ctx.ep, ctx.label, ctx.key, ctx.headerName, ctx.dirs, ctx.minted]);
+  if (host.dataset.sig === sig) return;
+  host.dataset.sig = sig;
+
+  const { initJson, pingJson } = buildManualExamples(ctx.label);
+  const rows = [
+    { name: "端点 URL", value: ctx.ep, copy: ctx.ep },
+    { name: "Authorization 值", value: `Bearer ${ctx.key}`, copy: `Bearer ${ctx.key}`, minted: ctx.minted },
+    { name: "Token 原值", value: ctx.key, copy: ctx.key, minted: ctx.minted },
+    { name: "身份头名称", value: ctx.headerName, copy: ctx.headerName },
+    { name: "身份头值", value: ctx.label, copy: ctx.label },
+    { name: "授权目录", value: ctx.dirs, copy: ctx.dirs },
+    { name: "Content-Type 值", value: "application/json", copy: "application/json" },
+    { name: "Accept 值", value: "application/json, text/event-stream", copy: "application/json, text/event-stream" },
+  ];
+  // Kept in memory for the copy buttons; never mirrored into the DOM.
+  manualRowValues = rows.map((r) => r.copy);
 
   host.innerHTML = `
-    <div class="provision-banner warn">
-      <strong>需要一次本机授权确认</strong>
-      <p>这台电脑上已经有客户端在用了。出于安全，新增客户端需要确认是你本人操作。选一种方式继续。</p>
+    <div class="manual-guide-banner">
+      <div class="manual-guide-text">
+        <span>无连接器时按此配置，完整教程见</span>
+        <code class="manual-guide-path">docs/connection-guide.md</code>
+      </div>
+      <button type="button" class="btn-sm" data-copy-text="docs/connection-guide.md">复制教程路径</button>
     </div>
-
-    <div class="path-option">
-      <div class="path-head">
-        <strong>方式一：让已连接的客户端授权</strong>
-        <span class="path-tag">不断开现有连接</span>
-      </div>
-      <p>打开你现在正常使用的那个 AI 客户端，把下面这句话发给它：</p>
-      <div class="quote-line">
-        <code>请调用 WinMCP 的 manage_clients 工具，执行 issue_code，为我生成一个新客户端授权码。</code>
-        <button type="button" class="copy"
-          data-copy-text="请调用 WinMCP 的 manage_clients 工具，执行 issue_code，为我生成一个新客户端授权码。">复制这句话</button>
-      </div>
-      <p class="waiting" id="waiting-hint">发完这句话后，你不需要抄任何号码 —— 回到这一页，它会自动检测到并直接生成配置。</p>
-      <div class="path-actions">
-        <button type="button" id="poll-again">我发过了，检查一下</button>
-        <details class="inline-fallback">
-          <summary>一直没反应？手动输入授权码</summary>
-          <div class="form-inline tight">
-            <input id="manual-code" type="text" placeholder="例如 K7M3-PX9Q" maxlength="16" />
-            <button type="button" id="submit-code">确认</button>
-          </div>
-        </details>
-      </div>
+    <p class="card-note">支持整段配置的客户端可用「复制 JSON 配置」。若界面分「名称 / 值」，名称填 <code>Authorization</code>，值复制下方「Authorization 值」，不要带冒号。若界面已选择 <code>Bearer</code>，Token 栏只复制「Token 原值」，不要再加 <code>Bearer</code>。身份头同样按名称和值分开填。Gemini OAuth 不使用这些手动请求头。</p>
+    <div class="manual-vars ${ctx.minted ? "minted" : ""}">
+      ${rows.map((r, index) => `
+        <div class="manual-var-row ${r.minted ? "minted" : ""}">
+          <span class="manual-var-name">${escapeHtml(r.name)}</span>
+          <code class="manual-var-val">${escapeHtml(r.value)}</code>
+          <!-- Index, not value: putting the bearer key in a data-* attribute would
+               leave a copy in the DOM that survives re-render and is readable by
+               anything running in the page. The click handler reads from the
+               in-memory array instead. -->
+          <button type="button" class="btn-sm manual-copy-btn" data-copy-var="${index}">复制</button>
+        </div>`).join("")}
     </div>
-
-    <div class="path-option">
-      <div class="path-head">
-        <strong>方式二：重启服务，直接生成</strong>
-        <span class="path-tag warn-tag">约 5 秒不可用</span>
+    <div class="manual-examples">
+      <div class="manual-ex-card">
+        <div class="manual-ex-head">
+          <span class="manual-ex-title">POST · initialize</span>
+          <button type="button" class="btn-sm" data-copy-text="${escapeHtml(initJson)}" style="height:24px;padding:0 9px;">复制</button>
+        </div>
+        <pre class="manual-ex-code">${escapeHtml(initJson)}</pre>
       </div>
-      <p>不用去别的客户端。重启会让正在连接的客户端断开几秒钟，正在跑的任务会暂停。</p>
-      <div class="path-actions">
-        <button type="button" class="primary" id="restart-generate">重启并生成</button>
+      <div class="manual-ex-card">
+        <div class="manual-ex-head">
+          <span class="manual-ex-title">POST · ping</span>
+          <button type="button" class="btn-sm" data-copy-text="${escapeHtml(pingJson)}" style="height:24px;padding:0 9px;">复制</button>
+        </div>
+        <pre class="manual-ex-code">${escapeHtml(pingJson)}</pre>
       </div>
-      <p class="fine" id="restart-status"></p>
     </div>`;
 }
 
-async function generate() {
-  const label = (el("new-label")?.value ?? "").trim();
+function renderPrompt() {
+  document.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("active", b.dataset.mode === ui.mode));
 
-  if (!label) {
-    toast("先给它起个名字", "error");
-    el("new-label")?.focus();
-    return;
-  }
-  if (!/^[A-Za-z0-9._-]{1,64}$/.test(label)) {
-    toast("名字只能用字母、数字、点、下划线或连字符", "error");
-    return;
-  }
+  const ctx = getConnectionContext();
+  const chips = el("var-chips");
+  const box = el("code-box");
+  const manualPanel = el("manual-panel");
+  const copyPromptBtn = el("btn-copy-prompt");
 
-  const button = el("generate");
-  button.disabled = true;
-  button.textContent = "生成中…";
+  if (ui.mode === "manual") {
+    chips.innerHTML = "";
+    chips.dataset.sig = "";
+    box.hidden = true;
+    manualPanel.hidden = false;
+    copyPromptBtn.hidden = true;
+    renderManualPanel(ctx);
+  } else {
+    manualPanel.hidden = true;
+    box.hidden = false;
+    copyPromptBtn.hidden = false;
 
-  try {
-    const response = await fetch("/api/pair/redeem", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ label }),
-    });
-    const result = await response.json();
-
-    if (result.ok && result.clientKey) {
-      renderProvisionSuccess(result);
-      el("new-label").value = "";
-      toast("配置已生成");
-      await refresh();
-    } else {
-      // 任何失败都归到「需要一次授权」这一种用户可理解的状态
-      renderProvisionNeedsAuth();
+    const chipSig = fingerprint([ctx.ep, ctx.label, ctx.key, ctx.headerName, ctx.minted]);
+    if (chips.dataset.sig !== chipSig) {
+      chips.dataset.sig = chipSig;
+      const quickVars = [
+        { title: "端点", display: ctx.ep, copy: ctx.ep },
+        { title: "密钥", display: ctx.minted ? `Bearer ${ctx.key}` : "未签发（点击下方签发）", copy: `Bearer ${ctx.key}`, minted: ctx.minted },
+        { title: "身份头", display: `${ctx.headerName}: ${ctx.label}`, copy: `${ctx.headerName}: ${ctx.label}` },
+      ];
+      // Same rule as the manual panel: the copy chip carries an index, and the
+      // value (which may be the bearer key) stays in this array only.
+      quickVarValues = quickVars.map((v) => v.copy);
+      chips.innerHTML = quickVars.map((v, index) => `
+        <button type="button" class="copy-chip ${v.minted ? "minted" : ""}" data-copy-var="${index}" title="点击复制${escapeHtml(v.title)}">
+          <span>${escapeHtml(v.title)}</span>
+          <code>${escapeHtml(v.display)}</code>
+        </button>`).join("");
     }
-  } catch {
-    toast("生成失败，请确认服务在运行", "error");
-  } finally {
-    button.disabled = false;
-    button.textContent = "生成配置";
-  }
-}
 
-/** 方式一：轮询检测是否已出现可用授权码。 */
-async function pollForCode(auto = true) {
-  const tries = auto ? 20 : 1;
-  for (let i = 0; i < tries; i += 1) {
-    try {
-      const status = await fetch("/api/pair/status").then((r) => r.json());
-      const latest = status?.latestCode;
-      const pending = status?.server?.pairingPending;
-      if (latest && !latest.expired) {
-        // 发现可用码，立即兑换
-        return redeemNow();
-      }
-      if (!auto) {
-        toast(pending ? "授权码还没准备好，稍等几秒" : "还没有检测到授权码", "error");
-        return;
-      }
-      const hint = el("waiting-hint");
-      if (hint) {
-        hint.textContent = pending
-          ? "检测到授权码正在生效，正在为你生成…"
-          : `等待授权中…（${i + 1}/${tries}）`;
-      }
-    } catch {
-      /* 忽略单次失败 */
-    }
-    if (auto) await new Promise((r) => setTimeout(r, 2000));
+    const nextText = buildConnectorPrompt();
+    if (box.textContent !== nextText) box.textContent = nextText;
+    box.classList.toggle("minted", ctx.minted);
   }
-  const hint = el("waiting-hint");
-  if (hint) hint.textContent = "还没检测到。请确认已发给能正常使用的那个客户端，或改用下面方式二。";
-}
 
-async function redeemNow(code) {
-  const label = (el("new-label")?.value ?? "").trim() || "muse2";
-  try {
-    const response = await fetch("/api/pair/redeem", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ label, ...(code ? { code } : {}) }),
-    });
-    const result = await response.json();
-    if (result.ok && result.clientKey) {
-      renderProvisionSuccess(result);
-      el("new-label").value = "";
-      toast("配置已生成");
-      await refresh();
-      return true;
-    }
-    toast(result.error || "兑换失败", "error");
-  } catch (e) {
-    toast(`兑换失败：${e.message}`, "error");
-  }
-  return false;
-}
-
-/** 方式二：重启服务换取新码，然后自动兑换。 */
-async function restartAndGenerate() {
-  const label = (el("new-label")?.value ?? "").trim() || "muse2";
-  const btn = el("restart-generate");
-  const statusLine = el("restart-status");
-  btn.disabled = true;
-  btn.textContent = "重启中，请稍候…";
-  if (statusLine) statusLine.textContent = "正在重启服务，并等待它准备好…";
-
-  try {
-    const response = await fetch("/api/pair/restart-and-issue", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ label }),
-    });
-    const result = await response.json();
-    if (result.ok && result.clientKey) {
-      renderProvisionSuccess(result);
-      el("new-label").value = "";
-      toast("已重启并生成配置");
-      await refresh();
-    } else {
-      if (statusLine) statusLine.textContent = result.error || "重启后没能生成，请稍后再试。";
-      toast(result.error || "生成失败", "error");
-    }
-  } catch (e) {
-    if (statusLine) statusLine.textContent = `失败：${e.message}`;
-    toast(`失败：${e.message}`, "error");
-  } finally {
-    btn.disabled = false;
-    btn.textContent = "重启并生成";
-  }
+  el("prompt-meta").textContent = ctx.minted ? "已注入本次独立密钥（仅显示一次）" : "未签发独立密钥（占位预览）";
 }
 
 // ---------------------------------------------------------------------------
-// 3. 已连接客户端
+// 3. Gemini 账号管理（多账号共用同一条通道）
 // ---------------------------------------------------------------------------
 
-function renderClients(data) {
-  const host = el("clients");
-  if (!data.clients.length) {
-    host.innerHTML = `<p class="empty">还没有客户端连上来。用上面的「生成配置」添加第一个。</p>`;
-    return;
-  }
-  host.innerHTML = data.clients
-    .map(
-      (client) => `
-      <div class="client-row">
-        <div class="client-main">
-          <strong>${escapeHtml(client.label || "(未命名)")}</strong>
-          <span class="client-meta">最后使用：${escapeHtml(relativeTime(client.lastUsedAt))}</span>
+function clientNote(kind, id) {
+  try { return localStorage.getItem(`winmcp:note:${kind}:${id}`) || ""; }
+  catch { return ""; }
+}
+
+function editClientNote(kind, id) {
+  const value = window.prompt("备注（仅保存于此浏览器，留空清除）", clientNote(kind, id));
+  if (value === null) return;
+  try {
+    const key = `winmcp:note:${kind}:${id}`;
+    const note = value.trim().slice(0, 64);
+    if (note) localStorage.setItem(key, note);
+    else localStorage.removeItem(key);
+    if (ui.lastState) {
+      renderOverview(ui.lastState);
+      renderGeminiAccounts(ui.lastState);
+    }
+  } catch { toast("无法保存备注"); }
+}
+
+function renderGeminiAccounts(data) {
+  const g = data.gemini;
+  const host = el("gem-accounts");
+  if (!host || !g) return;
+
+  const issuerLine = g.resourceUrl
+    ? `<div class="kv-item" style="grid-column:1/-1;">
+         <span class="kv-k">所有账号共用的 MCP 地址（填进 Gemini 自定义连接器）</span>
+         <span class="kv-v" style="display:flex;gap:8px;align-items:center;">
+           ${escapeHtml(g.resourceUrl)}
+           <button type="button" class="btn-sm" data-copy-text="${escapeHtml(g.resourceUrl)}" style="height:22px;padding:0 8px;flex:none;">复制</button>
+         </span>
+       </div>`
+    : `<div class="warn-box">还没读到 AS_RESOURCE_URL，先在 .env 配置里确认 OAuth 授权服务已配置。</div>`;
+
+  const rows = (g.accounts || []).length
+    ? g.accounts.map((a) => `
+        <tr>
+          <td>
+            <strong>${escapeHtml(clientNote("gemini", a.clientId) || `${a.clientId.slice(0, 18)}…`)}</strong>
+            <div class="mono" style="color:var(--muted);">回调尾号 ${escapeHtml(a.redirectTail || "-")}</div>
+          </td>
+          <td>
+            <span class="pill-tag ${a.inBridge ? "ok" : "err"}">${a.inBridge ? "桥接已注册" : "桥接缺失"}</span>
+            ${a.legacy ? '<span class="pill-tag warn">旧版单值</span>' : ""}
+          </td>
+          <td class="r">
+            <button type="button" class="btn-sm" data-gemini-note="${escapeHtml(a.clientId)}">备注</button>
+            <button type="button" class="btn-sm danger" data-gemini-remove="${escapeHtml(a.clientId)}" style="height:24px;padding:0 8px;">移除</button>
+          </td>
+        </tr>`).join("")
+    : `<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:14px;">还没有注册任何 Gemini 账号</td></tr>`;
+
+  host.innerHTML = `
+    <div class="kv-grid" style="margin-bottom:10px;">${issuerLine}</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>账号 / 客户端 ID</th><th>注册状态</th><th class="r">操作</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+    ${(g.orphans || []).length ? `
+      <div class="warn-box" style="margin-top:10px;">
+        桥接里还有 ${g.orphans.length} 个授权服务未登记的 client_id，应该删掉，否则它们永远授权失败。
+      </div>` : ""}
+    <div class="gem-form">
+      <div class="form-grid-2">
+        <div class="field">
+          <label for="gem-client-id">客户端 ID（client_id）</label>
+          <input id="gem-client-id" type="text" placeholder="点击生成，或粘贴已有 ID" maxlength="128" />
+          <div class="chip-row" style="margin-top:6px;">
+            <button type="button" class="btn-sm" id="gem-id-generate">生成 ID</button>
+            <button type="button" class="btn-sm" id="gem-id-copy">复制 ID</button>
+          </div>
         </div>
-        <button type="button" class="copy ghost" data-copy-text="${escapeHtml(client.id)}">复制 ID</button>
-        <button type="button" class="danger ghost" data-revoke-id="${escapeHtml(client.id)}"
-          data-revoke-label="${escapeHtml(client.label || "未命名")}">删除</button>
-      </div>`,
-    )
-    .join("");
+        <div class="field">
+          <label for="gem-redirect">redirect_uri（点 Gemini「复制重定向 URI」原样粘贴）</label>
+          <input id="gem-redirect" type="text" placeholder="https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-…" maxlength="512" />
+        </div>
+      </div>
+      <div class="wiz-foot">
+        <span class="card-meta">保存后需重启授权服务与桥接才会生效。</span>
+        <button type="button" class="btn-primary" id="gem-add" style="height:32px;font-size:12px;">添加 / 更新账号</button>
+      </div>
+    </div>`;
+
+  // Restore a draft that was being typed when the auto-refresh re-rendered.
+  if (ui.geminiDraft) {
+    const idInput = el("gem-client-id");
+    const rdInput = el("gem-redirect");
+    if (idInput) idInput.value = ui.geminiDraft.clientId || "";
+    if (rdInput) rdInput.value = ui.geminiDraft.redirectUri || "";
+  }
+  for (const [id, key] of [["gem-client-id", "clientId"], ["gem-redirect", "redirectUri"]]) {
+    el(id)?.addEventListener("input", (e) => {
+      ui.geminiDraft = { ...(ui.geminiDraft || {}), [key]: e.target.value };
+    });
+  }
 }
 
-/** 删除一个客户端：二次确认后走服务端的权威撤销接口。 */
-async function revokeClient(id, label) {
-  const confirmed = confirm(
-    `确定要删除「${label}」吗？\n\n删除后这台设备上的配置会立刻失效，需要重新生成配置才能再连上来。\n其他客户端不受影响。`,
-  );
-  if (!confirmed) return;
+async function addGeminiAccount() {
+  const clientId = (el("gem-client-id")?.value ?? "").trim();
+  const redirectUri = (el("gem-redirect")?.value ?? "").trim();
+  if (!clientId || !redirectUri) { toast("client_id 和 redirect_uri 都要填"); return; }
 
+  const btn = el("gem-add");
+  if (btn) { btn.disabled = true; btn.textContent = "保存中…"; }
   try {
-    const response = await fetch("/api/clients/revoke", {
+    const res = await fetch("/api/gemini/accounts", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id }),
+      body: JSON.stringify({ clientId, redirectUri }),
     });
-    const result = await response.json();
-    if (result.ok) {
-      toast(`已删除「${label}」`);
-      await refresh();
-    } else {
-      toast(result.error || "删除失败", "error");
-    }
-  } catch (error) {
-    toast(`删除失败：${error.message}`, "error");
+    const result = await res.json();
+    if (!result.ok) { toast(result.error || "保存失败"); return; }
+    ui.geminiDraft = null;
+    toast("已写入，重启通道后生效");
+    await refresh(true);
+  } catch (e) {
+    toast(`保存失败：${e.message}`);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "添加 / 更新账号"; }
+  }
+}
+
+function requestRemoveGemini(clientId) {
+  openConfirm(
+    "移除这个 Gemini 账号？",
+    "移除后该账号的 Gemini 连接不再能授权；已经发出的令牌在重启后失效。\n至少需要保留一个账号。",
+    async () => {
+      try {
+        const res = await fetch("/api/gemini/accounts/remove", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ clientId }),
+        });
+        const result = await res.json();
+        if (!result.ok) { toast(result.error || "移除失败"); return; }
+        toast("已移除，重启通道后生效");
+        await refresh(true);
+      } catch (e) {
+        toast(`移除失败：${e.message}`);
+      }
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 4. 动态四步引导向导
+// ---------------------------------------------------------------------------
+
+function renderWizard() {
+  const hostVal = currentHost().trim();
+  const gwOk = Boolean(hostVal);
+  const services = ui.lastState?.services || [];
+  const mcpUp = Boolean(services.find((s) => s.name === "MCP 服务")?.reachable);
+  const tunUp = Boolean(services.find((s) => s.name === "公网隧道")?.reachable);
+  const coreOk = mcpUp && tunUp;
+  const keyOk = Boolean(ui.issuedKey) || (ui.lastState?.clients?.length ?? 0) > 0
+    || (ui.lastState?.gemini?.accounts?.length ?? 0) > 0;
+
+  const steps = [
+    { id: 0, title: "1. 配置网关", done: gwOk },
+    { id: 1, title: "2. 通道自检", done: coreOk },
+    { id: 2, title: "3. 选接入方式", done: keyOk },
+    { id: 3, title: "4. 验收连通", done: gwOk && coreOk && keyOk },
+  ];
+
+  el("wiz-progress").textContent = `步骤 ${ui.wizStep + 1} / 4 · 已就绪 ${steps.filter((x) => x.done).length}/4`;
+  el("wiz-steps").innerHTML = steps.map((st) => `
+    <button type="button" class="wiz-step ${ui.wizStep === st.id ? "active" : ""} ${st.done ? "done" : ""}" data-wstep="${st.id}">
+      <span class="wiz-num">${st.done ? "✓" : st.id + 1}</span>
+      <span style="font-weight:600;font-size:12.5px;">${st.title}</span>
+    </button>`).join("");
+
+  const ep = currentEndpoint();
+  const hostClean = hostVal || "mcp.your-domain.com";
+  let leftHtml = "";
+  let rightHtml = "";
+
+  if (ui.wizStep === 0) {
+    const envSnippet = ui.wizTransport === "ngrok"
+      ? `NGROK_DOMAIN=${hostClean}\nNGROK_AUTHTOKEN=<your-ngrok-token>\nAUTH_MODE=header`
+      : `PUBLIC_HOST=${hostClean}\nAUTH_MODE=header\nOWNER_COMMAND_POLICY=approval`;
+    leftHtml = `
+      <div class="wiz-panel">
+        <h3>第一步：先确定你的网关条件</h3>
+        <p>云端 AI 在公网发起请求，所以必须有公网入口。选定后，提示词与 JSON 会自动同步你的真实域名。</p>
+        <div class="wiz-opts">
+          <button type="button" class="wiz-opt ${ui.wizTransport !== "ngrok" ? "active" : ""}" data-wtrans="cloudflare"><strong>Cloudflare 隧道</strong><span>推荐 · 自有独立域名</span></button>
+          <button type="button" class="wiz-opt ${ui.wizTransport === "ngrok" ? "active" : ""}" data-wtrans="ngrok"><strong>ngrok 隧道</strong><span>临时接入 · 无域名</span></button>
+        </div>
+        <div class="field">
+          <label for="wiz-host-inp">${ui.wizTransport === "ngrok" ? "你的 ngrok 域名（NGROK_DOMAIN）" : "你的 Cloudflare 子域名（PUBLIC_HOST）"}</label>
+          <input id="wiz-host-inp" type="text" value="${escapeHtml(hostVal)}" placeholder="例如 mcp.your-domain.com" />
+        </div>
+        <p class="wiz-hint">
+          只想给自己这台电脑上的桌面客户端用（Claude Desktop / Cursor）？那不需要隧道，
+          在「手动协议」里直接用 <code>http://127.0.0.1:3000/mcp</code> 即可。
+        </p>
+        <div class="wiz-foot">
+          <button type="button" class="btn-sm" id="wiz-copy-env">复制 .env 片段</button>
+          <button type="button" class="btn-primary" data-wstep="1" style="height:32px;font-size:12px;">下一步：通道自检 ›</button>
+        </div>
+      </div>`;
+    rightHtml = `
+      <div class="wiz-panel">
+        <h3>实时生成的 .env 网关配置</h3>
+        <pre class="wiz-cmd" id="wiz-env-code">${escapeHtml(envSnippet)}</pre>
+        <p>目标端点：<span class="mono" style="color:var(--text);">${escapeHtml(ep)}</span></p>
+      </div>`;
+  } else if (ui.wizStep === 1) {
+    const startCmd = ui.wizTransport === "cloudflare"
+      ? "start-winmcp.bat\n.\\scripts\\start-cf-mcp.ps1"
+      : ui.wizTransport === "ngrok"
+        ? "start-winmcp.bat\n.\\scripts\\start-ngrok.ps1"
+        : "start-winmcp.bat";
+    leftHtml = `
+      <div class="wiz-panel">
+        <h3>第二步：核对本地与隧道节点</h3>
+        <p>以下为实时探测的本地进程状态，若有离线请先运行右侧启动命令。</p>
+        <div class="wiz-check-list">
+          ${services.map((s) => `
+            <div class="wiz-check">
+              <span><strong>${escapeHtml(s.name)}</strong> <span class="mono" style="color:var(--muted);">:${s.port}</span></span>
+              <span class="pill-tag ${s.reachable ? "ok" : "err"}">${s.reachable ? (s.latencyMs ?? 0) + "ms 在线" : "离线"}</span>
+            </div>`).join("")}
+        </div>
+        <div class="wiz-foot">
+          <button type="button" class="btn-sm" data-wstep="0">‹ 上一步</button>
+          <button type="button" class="btn-primary" data-wstep="2" style="height:32px;font-size:12px;">下一步：选接入方式 ›</button>
+        </div>
+      </div>`;
+    rightHtml = `
+      <div class="wiz-panel">
+        <h3>对应启动命令</h3>
+        <pre class="wiz-cmd" id="wiz-start-cmd">${escapeHtml(startCmd)}</pre>
+        <button type="button" class="btn-sm" id="wiz-copy-start">复制启动命令</button>
+      </div>`;
+  } else if (ui.wizStep === 2) {
+    leftHtml = `
+      <div class="wiz-panel">
+        <h3>第三步：你的客户端属于哪一类</h3>
+        <p>只有两类。选错了不致命——提示词里也写了让模型自己判断的规则。</p>
+        <div class="wiz-opts" style="grid-template-columns:1fr 1fr;">
+          <button type="button" class="wiz-opt ${ui.mode === "connector" ? "active" : ""}" data-mode="connector"><strong>有 MCP 连接器</strong><span>Gemini / Aily / 豆包 / Claude / Cursor</span></button>
+          <button type="button" class="wiz-opt ${ui.mode === "manual" ? "active" : ""}" data-mode="manual"><strong>只能发 HTTP</strong><span>纯 API 模型 · 无连接器</span></button>
+        </div>
+        <p style="font-size:12px;color:var(--muted);">Gemini 网页版走左边；先在「通道总览 → Gemini 账号」里登记它的 client_id 和回调地址。</p>
+        <div class="wiz-foot">
+          <button type="button" class="btn-sm" data-wstep="1">‹ 上一步</button>
+          <button type="button" class="btn-primary" data-wstep="3" style="height:32px;font-size:12px;">下一步：连通验收 ›</button>
+        </div>
+      </div>`;
+    rightHtml = `
+      <div class="wiz-panel">
+        <h3>将自动同步到接入内容</h3>
+        <pre class="wiz-cmd">${escapeHtml(buildContent().slice(0, 420))}${buildContent().length > 420 ? "\n..." : ""}</pre>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn-primary" id="wiz-mint-now" style="height:32px;font-size:12px;">签发密钥并注入</button>
+          <button type="button" class="btn-sm" id="wiz-copy-prompt">复制完整内容</button>
+        </div>
+      </div>`;
+  } else {
+    const healthUrl = `https://${hostClean}/health`;
+    const verifyCmd = `curl -H "Authorization: Bearer ${ui.issuedKey || "<你的clientKey>"}" ${healthUrl}`;
+    leftHtml = `
+      <div class="wiz-panel">
+        <h3>第四步：自检与验收</h3>
+        <p>1. 用下方命令核对服务端鉴权：返回完整工具数说明密钥正确；只返回 4 个基础字段说明密钥不对。</p>
+        <pre class="wiz-cmd" id="wiz-verify-cmd">${escapeHtml(verifyCmd)}</pre>
+        <p>2. 在 AI 对话框让其调用 WinMCP 的 <span class="mono">ping</span>，返回 <span class="mono" style="color:var(--green);">pong</span> 即大功告成。</p>
+        <div class="wiz-foot">
+          <button type="button" class="btn-sm" data-wstep="2">‹ 上一步</button>
+          <button type="button" class="btn-primary" id="wiz-done-btn" style="height:32px;font-size:12px;">完成并返回总览</button>
+        </div>
+      </div>`;
+    rightHtml = `
+      <div class="wiz-panel">
+        <h3>当前配置摘要</h3>
+        <div class="wiz-check-list">
+          <div class="wiz-check"><span>网关模式</span><span class="mono">${escapeHtml(ui.wizTransport)}</span></div>
+          <div class="wiz-check"><span>目标端点</span><span class="mono">${escapeHtml(ep)}</span></div>
+          <div class="wiz-check"><span>接入方式</span><span class="mono">${ui.mode === "connector" ? "自动连接器" : "手动协议"}</span></div>
+          <div class="wiz-check"><span>客户端密钥</span><span class="pill-tag ${keyOk ? "ok" : "warn"}">${keyOk ? "已有可用密钥" : "待签发"}</span></div>
+        </div>
+        <button type="button" class="btn-sm" id="wiz-copy-verify">复制自检命令</button>
+      </div>`;
+  }
+
+  el("wiz-body").innerHTML = leftHtml + rightHtml;
+
+  const wHost = el("wiz-host-inp");
+  if (wHost) {
+    wHost.addEventListener("input", (e) => {
+      ui.hostOverride = e.target.value;
+      el("inp-host").value = e.target.value;
+      renderPrompt();
+      const codeEl = el("wiz-env-code");
+      if (codeEl) {
+        const h = e.target.value.trim() || "mcp.your-domain.com";
+        codeEl.textContent = ui.wizTransport === "cloudflare"
+          ? `PUBLIC_HOST=${h}\nAUTH_MODE=header\nOWNER_COMMAND_POLICY=approval`
+          : `NGROK_DOMAIN=${h}\nNGROK_AUTHTOKEN=<your-ngrok-token>\nAUTH_MODE=header`;
+      }
+    });
   }
 }
 
 // ---------------------------------------------------------------------------
-// 4. 能力（场景化，不用工具数量）
+// 5. 权限明细 & .env 配置
 // ---------------------------------------------------------------------------
 
 function renderCapabilities(data) {
   const caps = data.capabilities;
-  const summaryHost = el("cap-summary");
-  const listHost = el("capabilities");
-  if (!caps || !caps.items) return;
-
+  if (!caps?.items) return;
   const s = caps.summary;
-  summaryHost.innerHTML = `
-    <span class="chip">${s.directories} 个可访问目录</span>
-    <span class="chip">命令${escapeHtml(s.commandApproval)}</span>
-    <span class="chip ${s.ownerBound ? "" : "off"}">${s.ownerBound ? "机主已绑定" : "未绑定机主"}</span>
-    ${s.exemptCommands ? `<span class="chip">${s.exemptCommands} 条免审命令</span>` : ""}`;
+  el("cap-summary").innerHTML = `
+    <span class="pill-tag ok">${s.directories} 个可访问目录</span>
+    <span class="pill-tag ${s.ownerBound ? "ok" : "warn"}">${s.ownerBound ? "机主已绑定" : "未绑定机主"}</span>
+    <span class="pill-tag ok">命令${escapeHtml(s.commandApproval)}</span>`;
 
-  listHost.innerHTML = caps.items
-    .map(
-      (item) => `
-      <div class="capability ${item.on ? "on" : "off"}">
-        <span class="mark">${item.on ? "✓" : "✕"}</span>
-        <div class="cap-body">
-          <strong>${escapeHtml(item.title)}</strong>
-          ${
-            item.on
-              ? `<p class="cap-can">${escapeHtml(item.can)}</p>
-                 ${item.limits.length ? `<ul class="cap-limits">${item.limits.map((l) => `<li>${escapeHtml(l)}</li>`).join("")}</ul>` : ""}`
-              : `<p class="cap-blocked">${escapeHtml(item.blocked || "当前不可用")}</p>`
-          }
-        </div>
-      </div>`,
-    )
-    .join("");
+  el("cap-grid").innerHTML = caps.items.map((item) => `
+    <div class="cap-item">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h3>${escapeHtml(item.title)}</h3>
+        <span class="pill-tag ${item.on ? "ok" : "err"}">${item.on ? "已启用" : "未开启"}</span>
+      </div>
+      ${item.on
+        ? `<p>${escapeHtml(item.can)}</p>${item.limits.length ? `<ul class="cap-limits">${item.limits.map((l) => `<li>${escapeHtml(l)}</li>`).join("")}</ul>` : ""}`
+        : `<p style="color:var(--red);">${escapeHtml(item.blocked || "当前不可用")}</p>`}
+    </div>`).join("");
 }
 
-// ---------------------------------------------------------------------------
-// 5. 高级设置
-// ---------------------------------------------------------------------------
-
-function renderConfig(data) {
-  const host = el("config-groups");
+function renderConfig(data, force = false) {
+  if (ui.configRenderedOnce && !force) return;
+  ui.configRenderedOnce = true;
+  const host = el("cfg-grid");
   host.innerHTML = "";
   for (const group of data.groups) {
-    const fields = data.fields.filter((field) => field.group === group);
+    const fields = data.fields.filter((f) => f.group === group);
     if (!fields.length) continue;
-
-    const wrap = document.createElement("div");
-    wrap.className = "config-group";
-    wrap.innerHTML = `<h3>${escapeHtml(group)}</h3>`;
-
+    const box = document.createElement("div");
+    box.className = "cfg-group";
+    box.innerHTML = `<h3>${escapeHtml(group)}</h3>`;
     for (const field of fields) {
       const row = document.createElement("div");
-      row.className = "field-row";
+      row.className = "cfg-row";
+      const lbl = document.createElement("label");
+      lbl.className = "cfg-label";
+      lbl.htmlFor = `field-${field.key}`;
+      lbl.innerHTML = `${escapeHtml(field.label)}<span class="tip" tabindex="0" data-tip="${escapeHtml(field.help)}">?</span>`;
+      row.appendChild(lbl);
 
-      const labelWrap = document.createElement("label");
-      labelWrap.className = "field-label";
-      labelWrap.htmlFor = `field-${field.key}`;
-      labelWrap.innerHTML = `${escapeHtml(field.label)}<span class="tip" tabindex="0" data-tip="${escapeHtml(field.help)}">?</span>`;
-
-      let input;
       if (field.kind === "enum") {
-        input = document.createElement("select");
-        for (const option of field.enum) {
-          const opt = document.createElement("option");
-          opt.value = option;
-          opt.textContent = option;
-          if (option === field.value) opt.selected = true;
-          input.appendChild(opt);
+        const hidden = document.createElement("input");
+        hidden.type = "hidden";
+        hidden.id = `field-${field.key}`;
+        hidden.dataset.key = field.key;
+        hidden.dataset.kind = field.kind;
+        hidden.value = field.value ?? field.enum[0];
+        const seg = document.createElement("div");
+        seg.className = "preset-tabs";
+        for (const opt of field.enum) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = `p-tab ${opt === hidden.value ? "active" : ""}`;
+          // The button reads Chinese; the hidden input keeps the token the server
+          // parses, so saving is unchanged by the display language.
+          b.textContent = field.enumLabels?.[opt] ?? opt;
+          b.dataset.value = opt;
+          b.title = opt;
+          b.addEventListener("click", () => {
+            hidden.value = opt;
+            seg.querySelectorAll(".p-tab").forEach((n) => n.classList.toggle("active", n === b));
+          });
+          seg.appendChild(b);
         }
-      } else if (field.kind === "secret") {
-        input = document.createElement("input");
-        input.type = "password";
-        input.autocomplete = "new-password";
-        input.placeholder = field.isSet ? "已设置（留空表示不改）" : "未设置";
+        row.append(hidden, seg);
       } else {
-        input = document.createElement("input");
-        input.type = "text";
-        input.value = field.value ?? "";
+        const input = document.createElement("input");
+        input.id = `field-${field.key}`;
+        input.dataset.key = field.key;
+        input.dataset.kind = field.kind;
+        input.style.maxWidth = "230px";
+        if (field.kind === "secret") {
+          input.type = "password";
+          input.autocomplete = "new-password";
+          input.placeholder = field.isSet
+            ? "已设置（留空不改）"
+            : (field.inactiveReason ? "此模式下不需要" : "未设置");
+        } else {
+          input.type = "text";
+          input.value = field.value ?? "";
+        }
+        row.appendChild(input);
+        // Say WHY a secret shows as unset. "未设置" alone reads as a fault when
+        // the field is simply unused under the current mode.
+        if (field.inactiveReason) {
+          const note = document.createElement("span");
+          note.className = "cfg-inactive";
+          note.textContent = field.inactiveReason;
+          row.appendChild(note);
+        }
       }
-      input.id = `field-${field.key}`;
-      input.dataset.key = field.key;
-      input.dataset.kind = field.kind;
-
-      row.append(labelWrap, input);
-      wrap.appendChild(row);
+      box.appendChild(row);
     }
-    host.appendChild(wrap);
+    host.appendChild(box);
   }
 }
 
-async function save(event) {
+// ---------------------------------------------------------------------------
+// 5b. 权限档位 & 目录白名单
+// ---------------------------------------------------------------------------
+
+// Directories the operator has staged but not yet saved. Kept outside lastState
+// so the 4-second refresh cannot wipe an edit in progress.
+let dirDraft = null;
+
+function renderPermissions(data) {
+  const perms = data.permissions;
+  if (!perms?.levels) return;
+
+  el("perm-active").textContent = perms.active
+    ? `当前：${perms.levels.find((l) => l.id === perms.active)?.label ?? perms.active}`
+    : "当前：自定义（不匹配任何档位）";
+
+  el("perm-grid").innerHTML = perms.levels.map((level) => `
+    <button type="button" class="perm-card ${level.id === perms.active ? "active" : ""}" data-perm="${escapeHtml(level.id)}">
+      <strong>${escapeHtml(level.label)}</strong>
+      <span>${escapeHtml(level.desc)}</span>
+    </button>`).join("");
+
+  const override = el("perm-override");
+  if ((perms.overridden || []).length) {
+    override.hidden = false;
+    override.textContent =
+      "「全盘访问」已开启，因此 Git 命令策略与目录越界回退这两项的实际值被覆盖，单项设置不再生效。";
+  } else {
+    override.hidden = true;
+  }
+}
+
+function renderDirectories(data) {
+  const dirs = data.directories;
+  if (!dirs) return;
+  if (dirDraft === null) dirDraft = [...(dirs.allowed || [])];
+
+  el("dir-count").textContent = `${dirDraft.length} 条`;
+  el("dir-list").innerHTML = dirDraft.length
+    ? dirDraft.map((dir, index) => `
+        <div class="dir-row">
+          <input type="text" class="dir-input" data-dir-index="${index}" value="${escapeHtml(dir)}" spellcheck="false" />
+          <button type="button" class="btn-sm danger" data-dir-remove="${index}" style="height:30px;flex:none;">移除</button>
+        </div>`).join("")
+    : `<div class="dir-empty">还没有目录，AI 目前无法读写任何文件。</div>`;
+
+  const fullChecked = Boolean(dirs.fullDrive);
+  el("dir-full").checked = fullChecked;
+  el("dir-drives").innerHTML = (dirs.drives || []).length
+    ? `<span class="card-meta">本机盘符：${(dirs.drives || []).map((d) => escapeHtml(d)).join(" ")}</span>`
+    : "";
+
+  for (const input of document.querySelectorAll("#dir-list .dir-input")) {
+    input.addEventListener("input", (e) => {
+      const i = Number(e.target.dataset.dirIndex);
+      if (Number.isInteger(i) && dirDraft[i] !== undefined) dirDraft[i] = e.target.value;
+    });
+  }
+}
+
+async function saveDirectories() {
+  const cleaned = (dirDraft || []).map((d) => d.trim()).filter(Boolean);
+  if (!cleaned.length) { toast("至少要保留一个目录"); return; }
+  try {
+    const res = await fetch("/api/directories", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ allowed: cleaned }),
+    });
+    const result = await res.json();
+    if (!result.ok) { toast(result.error || "保存失败"); return; }
+    dirDraft = null;
+    toast("目录已写入，重启通道后生效");
+    await refresh(true);
+  } catch (e) {
+    toast(`保存失败：${e.message}`);
+  }
+}
+
+async function setPermissionLevel(levelId) {
+  const level = ui.lastState?.permissions?.levels?.find((l) => l.id === levelId);
+  const desc = level ? level.desc : "";
+  openConfirm(
+    `切换到「${level?.label ?? levelId}」档？`,
+    `${desc}\n\n会同时改写 6 个底层开关，重启通道后生效。`,
+    async () => {
+      try {
+        const res = await fetch("/api/permissions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ level: levelId }),
+        });
+        const result = await res.json();
+        toast(result.ok ? (result.note || "已切换") : `失败：${result.error}`);
+        await refresh(true);
+      } catch (e) {
+        toast(`失败：${e.message}`);
+      }
+    },
+  );
+}
+
+// Dir picker state: where we are browsing, and what we have drilled into.
+const picker = { path: "", parent: "", isRoot: true, entries: [], loading: false, error: "" };
+
+// Values behind the manual-mode copy buttons. Held in JS only so the bearer key
+// is never written into a data-* attribute or any other DOM node.
+let manualRowValues = [];
+// Same for the connector-mode quick-copy chips.
+let quickVarValues = [];
+
+async function openDirPicker(startPath = "") {
+  picker.path = startPath;
+  picker.entries = [];
+  picker.error = "";
+  el("dir-picker").hidden = false;
+  await loadPickerPath(startPath);
+}
+
+async function loadPickerPath(target) {
+  picker.loading = true;
+  picker.error = "";
+  renderDirPicker();
+  try {
+    const res = await fetch(`/api/browse?path=${encodeURIComponent(target || "")}`, { cache: "no-store" });
+    const data = await res.json();
+    if (!data.ok) {
+      picker.error = data.error || "无法读取";
+      picker.loading = false;
+      renderDirPicker();
+      return;
+    }
+    picker.path = data.path;
+    picker.parent = data.parent;
+    picker.isRoot = data.isRoot;
+    picker.entries = data.entries || [];
+  } catch (e) {
+    picker.error = e.message;
+  } finally {
+    picker.loading = false;
+    renderDirPicker();
+  }
+}
+
+function renderDirPicker() {
+  const body = el("dir-picker-body");
+  const crumb = el("dir-picker-path");
+  if (!body) return;
+
+  crumb.textContent = picker.path || "此电脑";
+
+  if (picker.loading) {
+    body.innerHTML = `<div class="picker-note">正在读取…</div>`;
+  } else if (picker.error) {
+    body.innerHTML = `<div class="picker-note err">${escapeHtml(picker.error)}</div>`;
+  } else if (!picker.entries.length) {
+    body.innerHTML = `<div class="picker-note">这个位置没有子目录，可以直接选它。</div>`;
+  } else {
+    body.innerHTML = picker.entries.map((entry) => `
+      <button type="button" class="picker-row" data-picker-enter="${escapeHtml(entry.path)}">
+        <span class="picker-icon">▸</span>
+        <span class="picker-name">${escapeHtml(entry.name)}</span>
+      </button>`).join("");
+  }
+
+  // "Pick this folder" is only meaningful at a real folder, not at the drive list.
+  const chooseBtn = el("dir-picker-choose");
+  if (chooseBtn) {
+    chooseBtn.disabled = !picker.path;
+    chooseBtn.textContent = picker.path ? `选中 ${picker.path}` : "请先进入一个目录";
+  }
+  const upBtn = el("dir-picker-up");
+  if (upBtn) upBtn.disabled = !picker.path;
+}
+
+function closeDirPicker() {
+  el("dir-picker").hidden = true;
+}
+
+// ---------------------------------------------------------------------------
+// 6. 真实后端动作：签发 / 兑换 / 吊销 / 保存 / 重启
+// ---------------------------------------------------------------------------
+
+function renderProvisionNeedsAuth() {
+  const host = el("provision-result");
+  host.hidden = false;
+  host.innerHTML = `
+    <div class="warn-box">
+      <strong>需要本机授权确认</strong>：已有客户端在线时，新增设备需由已连接客户端签发授权码，或重启服务换取新码。
+    </div>
+    <div class="path-box">
+      <strong style="font-size:12px;">方式一：让已连接客户端签发（不断线）</strong>
+      <div class="quote-line">
+        <code>请调用 WinMCP 的 manage_clients 工具，执行 issue_code，为我生成一个新客户端授权码。</code>
+        <button type="button" class="btn-sm" data-copy-text="请调用 WinMCP 的 manage_clients 工具，执行 issue_code，为我生成一个新客户端授权码。">复制</button>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <button type="button" class="btn-sm" id="poll-again">我发过了，自动兑换</button>
+        <input id="manual-code" type="text" placeholder="或输入 K7M3-PX9Q" maxlength="16" style="width:150px;height:30px;" />
+        <button type="button" class="btn-sm" id="submit-code">确认</button>
+      </div>
+    </div>
+    <div class="path-box">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <strong style="font-size:12px;">方式二：重启服务直接生成（约 5 秒断线）</strong>
+        <button type="button" class="btn-sm danger" id="restart-generate">重启并生成</button>
+      </div>
+      <span class="card-meta" id="restart-status"></span>
+    </div>`;
+}
+
+async function handleMint() {
+  const label = (el("inp-label")?.value ?? "").trim();
+  if (!label) { toast("先输入客户端备注名"); el("inp-label")?.focus(); return; }
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(label)) { toast("备注名仅支持字母、数字、点、下划线和连字符"); return; }
+
+  const btn = el("btn-mint");
+  btn.disabled = true;
+  btn.textContent = "签发中…";
+  try {
+    const res = await fetch("/api/pair/redeem", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ label }),
+    });
+    const result = await res.json();
+    if (result.ok && result.clientKey) {
+      ui.issuedKey = result.clientKey;
+      ui.issuedLabel = result.client?.label || label;
+      el("provision-result").hidden = true;
+      renderPrompt();
+      renderWizard();
+      toast("独立密钥已注入，请立即复制（仅显示这一次）");
+      await refresh();
+    } else {
+      renderProvisionNeedsAuth();
+    }
+  } catch {
+    toast("签发失败，请确认 MCP 服务在线");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "签发独立密钥并注入";
+  }
+}
+
+async function redeemNow(code) {
+  const label = (el("inp-label")?.value ?? "").trim() || "client";
+  try {
+    const res = await fetch("/api/pair/redeem", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ label, ...(code ? { code } : {}) }),
+    });
+    const result = await res.json();
+    if (result.ok && result.clientKey) {
+      ui.issuedKey = result.clientKey;
+      ui.issuedLabel = result.client?.label || label;
+      el("provision-result").hidden = true;
+      renderPrompt();
+      renderWizard();
+      toast("兑换成功，已注入接入内容");
+      await refresh();
+      return true;
+    }
+    toast(result.error || "兑换失败");
+  } catch (e) {
+    toast(`兑换失败：${e.message}`);
+  }
+  return false;
+}
+
+async function pollForCode() {
+  try {
+    const status = await fetch("/api/pair/status").then((r) => r.json());
+    if (status?.latestCode && !status.latestCode.expired) return redeemNow();
+    toast(status?.server?.pairingPending ? "授权码尚未就绪，稍等几秒" : "暂未检测到新授权码");
+  } catch {
+    toast("检测失败");
+  }
+}
+
+async function restartAndGenerate() {
+  const label = (el("inp-label")?.value ?? "").trim() || "client";
+  const btn = el("restart-generate");
+  const st = el("restart-status");
+  if (btn) btn.disabled = true;
+  if (st) st.textContent = "正在重启服务并签发新码…";
+  try {
+    const res = await fetch("/api/pair/restart-and-issue", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ label }),
+    });
+    const result = await res.json();
+    if (result.ok && result.clientKey) {
+      ui.issuedKey = result.clientKey;
+      ui.issuedLabel = result.client?.label || label;
+      el("provision-result").hidden = true;
+      renderPrompt();
+      renderWizard();
+      toast("重启并签发成功");
+      await refresh();
+    } else {
+      if (st) st.textContent = result.error || "签发失败";
+      toast(result.error || "签发失败");
+    }
+  } catch (e) {
+    if (st) st.textContent = `失败：${e.message}`;
+    toast(`失败：${e.message}`);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function requestRevoke(id, label) {
+  openConfirm(
+    `吊销「${label}」？`,
+    "吊销后该设备的密钥将立即失效，需重新签发才能连接。\n其他客户端不受影响。",
+    async () => {
+      try {
+        const res = await fetch("/api/clients/revoke", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ id }),
+        });
+        const result = await res.json();
+        if (result.ok) { toast(`已吊销「${label}」`); await refresh(); }
+        else toast(result.error || "吊销失败");
+      } catch (e) {
+        toast(`吊销失败：${e.message}`);
+      }
+    },
+  );
+}
+
+async function saveConfig(event) {
   event.preventDefault();
   const status = el("save-status");
   const values = {};
@@ -543,116 +1368,312 @@ async function save(event) {
   }
   status.textContent = "保存中…";
   try {
-    const response = await fetch("/api/save", {
+    const res = await fetch("/api/save", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ values }),
     });
-    const result = await response.json();
-    if (!result.ok) {
-      status.textContent = "";
-      toast(`保存失败：${result.error}`, "error");
-      return;
-    }
-    status.textContent = result.changed.length === 0 ? "没有变化" : `已保存，重启后生效`;
-    toast(result.changed.length === 0 ? "没有变化" : "已保存");
-    await refresh();
-  } catch (error) {
+    const result = await res.json();
+    if (!result.ok) { status.textContent = result.error; toast(`保存失败：${result.error}`); return; }
+    ui.hostOverride = null;
+    status.textContent = result.changed.length === 0 ? "没有变化" : `已写入 ${result.changed.length} 项，重启通道后生效`;
+    toast(result.changed.length === 0 ? "没有变化" : "配置已保存");
+    await refresh(true);
+  } catch (e) {
     status.textContent = "";
-    toast(`保存失败：${error.message}`, "error");
+    toast(`保存失败：${e.message}`);
   }
 }
 
-async function restart() {
-  if (!confirm("重启会让所有已连接的客户端断开几秒。确定继续？")) return;
-  const status = el("save-status");
-  status.textContent = "重启中…";
+function requestRestart() {
+  openConfirm(
+    "确认重启全部通道？",
+    "短暂重启 MCP 和已配置的 OAuth 服务，公网隧道保持运行。",
+    async () => {
+      const status = el("restart-progress");
+      const phase = el("restart-phase");
+      const close = el("restart-close");
+      const setStage = (stage, text) => {
+        status.dataset.stage = stage;
+        phase.textContent = text;
+        for (const step of status.querySelectorAll("[data-step]")) {
+          if (step.dataset.step === stage) step.setAttribute("aria-current", "step");
+          else step.removeAttribute("aria-current");
+        }
+      };
+      const stopCancel = (event) => event.preventDefault();
+      const button = el("restart-btn");
+      const configButton = el("cfg-restart");
+      const names = new Set(["MCP 服务"]);
+      if (ui.lastState?.gemini?.resourceUrl) {
+        names.add("OAuth 授权服务");
+        names.add("OAuth 桥接");
+      }
+      close.disabled = true;
+      status.addEventListener("cancel", stopCancel);
+      button.disabled = configButton.disabled = true;
+      setStage("submit", "正在提交重启…");
+      status.showModal();
+      try {
+        const res = await fetch("/api/restart", { method: "POST", headers: { "content-type": "application/json" }, body: "{}", signal: AbortSignal.timeout(5000) });
+        const result = await res.json();
+        if (!res.ok || !result.ok) throw new Error(result.error || "请求未被接受");
+        const deadline = Date.now() + 60000;
+        setStage("wait", "等待守护进程重启…");
+        while (Date.now() < deadline) {
+          const state = await fetch("/api/state", { cache: "no-store", signal: AbortSignal.timeout(4000) })
+            .then((r) => r.ok ? r.json() : null).catch(() => null);
+          if (state?.restartPending === false) {
+            const ready = [...names].filter((name) => state.services?.some((s) => s.name === name && s.reachable));
+            if (ready.length === names.size) {
+              setStage("done", "重启完成，服务已在线");
+              void refresh();
+              return;
+            }
+            setStage("check", `检查服务恢复 ${ready.length}/${names.size}…`);
+          }
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+        setStage("error", "等待超时，尚未确认恢复");
+      } catch (e) {
+        setStage("error", `重启状态未确认：${e.message}`);
+      } finally {
+        status.removeEventListener("cancel", stopCancel);
+        close.disabled = false;
+        close.focus();
+        button.disabled = configButton.disabled = false;
+      }
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 7. 主刷新 & 事件绑定
+// ---------------------------------------------------------------------------
+
+async function refresh(forceConfig = false) {
   try {
-    const response = await fetch("/api/restart", { method: "POST" });
-    const result = await response.json();
-    status.textContent = result.ok ? "已重启" : "";
-    toast(result.ok ? "服务已重启" : `重启失败：${result.error}`, result.ok ? "ok" : "error");
-    setTimeout(refresh, 1800);
-  } catch (error) {
-    status.textContent = "";
-    toast(`重启失败：${error.message}`, "error");
+    const data = await getState();
+    ui.lastState = data;
+    if (ui.hostOverride === null) {
+      el("inp-host").value = data.connection?.publicHost || "";
+    }
+    renderOverview(data);
+    renderPrompt();
+    renderGeminiAccounts(data);
+    el("gem-pin-status").textContent = data.gemini?.pinConfigured === undefined
+      ? "（状态未知）"
+      : data.gemini.pinConfigured ? "（已设置）" : "（未设置）";
+    renderCapabilities(data);
+    renderConfig(data, forceConfig);
+    renderPermissions(data);
+    renderDirectories(data);
+    renderWizard();
+    el("gem-count").textContent = `${data.gemini?.accounts?.length ?? 0} 个账号`;
+  } catch {
+    el("sys-chip").className = "status-chip bad";
+    el("sys-text").textContent = "面板离线";
   }
 }
 
-// ---------------------------------------------------------------------------
-// 事件绑定
-// ---------------------------------------------------------------------------
+function switchTab(tabName) {
+  ui.tab = tabName;
+  document.querySelectorAll("[data-tab]").forEach((b) => {
+    const on = b.dataset.tab === tabName;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-selected", String(on));
+  });
+  document.querySelectorAll("[data-pane]").forEach((p) => { p.hidden = p.dataset.pane !== tabName; });
+  if (tabName === "overview") drawWave();
+}
 
-// 客户端类型切换
-document.addEventListener("click", (event) => {
-  const choice = event.target.closest(".choice");
-  if (choice) {
-    document.querySelectorAll(".choice").forEach((c) => c.classList.remove("active"));
-    choice.classList.add("active");
-    clientKind = choice.dataset.kind;
-  }
-});
+document.addEventListener("click", async (e) => {
+  const tab = e.target.closest("[data-tab]");
+  if (tab) { switchTab(tab.dataset.tab); return; }
 
-// 复制（事件委托）
-document.addEventListener("click", async (event) => {
-  const button = event.target.closest("[data-copy-text], [data-copy-id]");
-  if (!button) return;
-  const direct = button.dataset.copyText;
-  if (direct !== undefined) {
-    await copyText(direct);
+  const modeBtn = e.target.closest("[data-mode]");
+  if (modeBtn) { ui.mode = modeBtn.dataset.mode; renderPrompt(); renderWizard(); return; }
+
+  const permBtn = e.target.closest("[data-perm]");
+  if (permBtn) { setPermissionLevel(permBtn.dataset.perm); return; }
+
+  const dirRemove = e.target.closest("[data-dir-remove]");
+  if (dirRemove && dirDraft) {
+    dirDraft.splice(Number(dirRemove.dataset.dirRemove), 1);
+    if (ui.lastState) renderDirectories(ui.lastState);
     return;
   }
-  const target = document.getElementById(button.dataset.copyId);
-  if (target) await copyText(target.textContent);
-});
-
-// 生成流程内的事件（结果区是动态渲染的，用委托）
-document.addEventListener("click", (event) => {
-  if (event.target.closest("#poll-again")) pollForCode(false);
-  else if (event.target.closest("#restart-generate")) restartAndGenerate();
-  else if (event.target.closest("#submit-code")) {
-    const code = (el("manual-code")?.value ?? "").trim().toUpperCase();
-    if (!code) {
-      toast("请先输入授权码", "error");
-      return;
+  // Adding a directory opens a picker instead of an empty text row: typing a
+  // Windows path by hand is where trailing slashes and wrong drive letters come
+  // from, and a bad entry is only discovered when the AI gets denied later.
+  if (e.target.closest("#dir-add") || e.target.closest("#dir-browse")) {
+    openDirPicker(picker.path || "");
+    return;
+  }
+  const pickerEnter = e.target.closest("[data-picker-enter]");
+  if (pickerEnter) { loadPickerPath(pickerEnter.dataset.pickerEnter); return; }
+  if (e.target.closest("#dir-picker-up")) { loadPickerPath(picker.parent); return; }
+  if (e.target.closest("#dir-picker-cancel")) { closeDirPicker(); return; }
+  if (e.target.closest("#dir-picker-choose")) {
+    if (!picker.path) return;
+    if (dirDraft && !dirDraft.some((d) => d.trim().toLowerCase() === picker.path.toLowerCase())) {
+      dirDraft.push(picker.path);
     }
+    closeDirPicker();
+    if (ui.lastState) renderDirectories(ui.lastState);
+    toast(`已加入：${picker.path}`);
+    return;
+  }
+  if (e.target.closest("#dir-save")) { saveDirectories(); return; }
+  if (e.target.closest("#dir-full")) {
+    // "全盘" is a convenience for building the list, not a separate setting: it
+    // adds every mounted drive root, which is exactly what the allowlist means.
+    const drives = ui.lastState?.directories?.drives || [];
+    const existing = new Set((dirDraft || []).map((d) => d.trim().toLowerCase().replace(/[\\/]+$/, "")));
+    for (const drive of drives) {
+      if (!existing.has(drive.toLowerCase().replace(/[\\/]+$/, ""))) dirDraft.push(drive);
+    }
+    if (ui.lastState) renderDirectories(ui.lastState);
+    return;
+  }
+
+  const flt = e.target.closest("[data-filter]");
+  if (flt) {
+    ui.logFilter = flt.dataset.filter;
+    document.querySelectorAll("[data-filter]").forEach((b) => b.classList.toggle("active", b.dataset.filter === ui.logFilter));
+    if (ui.lastState) renderOverview(ui.lastState);
+    return;
+  }
+
+  const copyBtn = e.target.closest("[data-copy-text]");
+  if (copyBtn) { await copyText(copyBtn.dataset.copyText); return; }
+
+  // Manual-mode copy buttons carry only an index; the value stays in memory.
+  const varBtn = e.target.closest("[data-copy-var]");
+  if (varBtn) {
+    const index = Number(varBtn.dataset.copyVar);
+    const values = varBtn.closest("#manual-panel") ? manualRowValues : quickVarValues;
+    const value = values[index];
+    if (value !== undefined) await copyText(value);
+    return;
+  }
+
+  const revBtn = e.target.closest("[data-revoke-id]");
+  if (revBtn) { requestRevoke(revBtn.dataset.revokeId, revBtn.dataset.revokeLabel); return; }
+
+  const note = e.target.closest('[data-gemini-note], [data-paired-note]');
+  if (note) {
+    if (note.dataset.geminiNote) editClientNote('gemini', note.dataset.geminiNote);
+    else editClientNote('paired', note.dataset.pairedNote);
+    return;
+  }
+  const gemRemove = e.target.closest("[data-gemini-remove]");
+  if (gemRemove) { requestRemoveGemini(gemRemove.dataset.geminiRemove); return; }
+  if (e.target.closest("#gem-id-generate")) {
+    const input = el("gem-client-id");
+    input.value = crypto.randomUUID();
+    ui.geminiDraft = { ...(ui.geminiDraft || {}), clientId: input.value };
+    toast("已生成客户端 ID");
+    return;
+  }
+  if (e.target.closest("#gem-id-copy")) {
+    const id = el("gem-client-id")?.value.trim();
+    if (id) await copyText(id, "已复制客户端 ID");
+    else toast("请先生成或填写客户端 ID");
+    return;
+  }
+  if (e.target.closest("#gem-add")) { addGeminiAccount(); return; }
+
+  const ws = e.target.closest("[data-wstep]");
+  if (ws) { ui.wizStep = Number(ws.dataset.wstep); renderWizard(); return; }
+
+  const wt = e.target.closest("[data-wtrans]");
+  if (wt) {
+    ui.wizTransport = wt.dataset.wtrans;
+    if (!currentHost().trim()) {
+      ui.hostOverride = "mcp.example.com";
+      el("inp-host").value = ui.hostOverride;
+    }
+    renderPrompt();
+    renderWizard();
+    return;
+  }
+
+  if (e.target.closest("#wiz-copy-env")) { const n = el("wiz-env-code"); if (n) await copyText(n.textContent); return; }
+  if (e.target.closest("#wiz-copy-start")) { const n = el("wiz-start-cmd"); if (n) await copyText(n.textContent); return; }
+  if (e.target.closest("#wiz-verify-cmd") || e.target.closest("#wiz-copy-verify")) { const n = el("wiz-verify-cmd"); if (n) await copyText(n.textContent); return; }
+  if (e.target.closest("#wiz-copy-prompt")) { await copyText(buildContent()); return; }
+  if (e.target.closest("#wiz-mint-now")) { handleMint(); return; }
+  if (e.target.closest("#wiz-done-btn")) { switchTab("overview"); toast("配置引导已完成"); return; }
+
+  if (e.target.closest("#poll-again")) { pollForCode(); return; }
+  if (e.target.closest("#restart-generate")) { restartAndGenerate(); return; }
+  if (e.target.closest("#submit-code")) {
+    const code = (el("manual-code")?.value ?? "").trim().toUpperCase();
+    if (!code) { toast("请先输入授权码"); return; }
     redeemNow(code);
   }
 });
 
-// 删除客户端
-document.addEventListener("click", (event) => {
-  const button = event.target.closest("[data-revoke-id]");
-  if (!button) return;
-  revokeClient(button.dataset.revokeId, button.dataset.revokeLabel);
+el("inp-label").addEventListener("input", (e) => {
+  ui.label = e.target.value;
+  ui.issuedKey = null;
+  ui.issuedLabel = null;
+  renderPrompt();
+});
+el("inp-host").addEventListener("input", (e) => {
+  ui.hostOverride = e.target.value;
+  if (ui.lastState) renderOverview(ui.lastState);
+  renderPrompt();
+  renderWizard();
 });
 
-// ---------------------------------------------------------------------------
-// 主循环
-// ---------------------------------------------------------------------------
+el("btn-mint").addEventListener("click", handleMint);
+el("btn-copy-prompt").addEventListener("click", () => copyText(buildContent(), "已复制接入内容"));
+el("btn-copy-json").addEventListener("click", () => copyText(buildJsonConfig(), "已复制 mcpServers JSON"));
+el("copy-ep").addEventListener("click", () => copyText(currentEndpoint(), "已复制公网端点"));
+el("copy-logs").addEventListener("click", () => copyText(el("log-term").textContent, "已复制日志"));
 
-async function refresh() {
+el("theme-btn").addEventListener("click", () => {
+  ui.theme = ui.theme === "dark" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", ui.theme);
+  drawWave();
+});
+
+el("gem-pin-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const input = el("gem-pin");
+  const button = event.currentTarget.querySelector("button[type=submit]");
+  button.disabled = true;
   try {
-    const data = await getState();
-    lastState = data;
-    stateBadge.textContent = "已连接";
-    stateBadge.className = "status ok";
-    renderOverview(data);
-    renderClients(data);
-    renderCapabilities(data);
-    renderConfig(data);
+    const response = await fetch("/api/gemini/pin", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ pin: input.value }),
+    });
+    const result = await response.json();
+    if (!result.ok) { toast(result.error || "保存失败"); return; }
+    input.value = "";
+    toast("OAuth PIN 已保存，重启通道后生效");
+    await refresh();
   } catch {
-    stateBadge.textContent = "连不上面板";
-    stateBadge.className = "status error";
+    toast("保存 OAuth PIN 失败");
+  } finally {
+    button.disabled = false;
   }
-}
-
-el("generate").addEventListener("click", generate);
-el("new-label").addEventListener("keydown", (event) => {
-  if (event.key === "Enter") generate();
 });
-el("config-form").addEventListener("submit", save);
-el("restart").addEventListener("click", restart);
+el("config-form").addEventListener("submit", saveConfig);
+el("cfg-restart").addEventListener("click", requestRestart);
+el("restart-btn").addEventListener("click", requestRestart);
 
-refresh();
-setInterval(refresh, 6000);
+el("m-cancel").addEventListener("click", closeConfirm);
+el("m-ok").addEventListener("click", async () => {
+  const fn = ui.confirmAction;
+  closeConfirm();
+  if (fn) await fn();
+});
+el("modal-bg").addEventListener("click", (e) => { if (e.target === e.currentTarget) closeConfirm(); });
+window.addEventListener("resize", drawWave);
+
+refresh(true);
+setInterval(() => refresh(false), 4000);

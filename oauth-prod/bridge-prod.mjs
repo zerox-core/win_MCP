@@ -41,8 +41,8 @@ export const META_PATH = "/.well-known/oauth-protected-resource";
 export const MAX_INTROSPECTION_BYTES = 16 * 1024;
 export const MAX_BODY_BYTES = 16 * 1024 * 1024; // 16 MB (file contents travel through here)
 export const INTROSPECTION_TIMEOUT_MS = 3000;
-export const UPSTREAM_TIMEOUT_MS = 120_000; // 2 min (long tool calls)
-export const MAX_PENDING_INTROSPECTIONS = 8;
+export const UPSTREAM_TIMEOUT_MS = 85_000; // <100s Cloudflare 524 origin timeout
+export const MAX_PENDING_INTROSPECTIONS = 32;
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "[::1]", "localhost"]);
 const APPROVAL_COMMAND = `node "${fileURLToPath(new URL("./approve.mjs", import.meta.url))}"`;
@@ -246,7 +246,7 @@ export function loadSettings(env = process.env) {
     return v;
   };
 
-  const resource = httpsUrl(get("BRIDGE_RESOURCE_URL", "https://mcp-oauth.zxc66.asia/mcp"), "BRIDGE_RESOURCE_URL");
+  const resource = httpsUrl(get("BRIDGE_RESOURCE_URL", "https://mcp-oauth.example.com/mcp"), "BRIDGE_RESOURCE_URL");
   if (resource.pathname !== "/mcp") throw new Error("BRIDGE_RESOURCE_URL must end in /mcp");
   const port = Number(get("BRIDGE_PORT", "3020"));
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
@@ -265,7 +265,14 @@ export function loadSettings(env = process.env) {
   const upstreamClientKey = required("BRIDGE_UPSTREAM_CLIENT_KEY");
   const introspectionClientId = required("BRIDGE_INTROSPECTION_CLIENT_ID");
   const introspectionClientSecret = required("BRIDGE_INTROSPECTION_CLIENT_SECRET");
-  const geminiClientId = required("BRIDGE_GEMINI_CLIENT_ID");
+  const clientIds = get("BRIDGE_GEMINI_CLIENT_IDS", "");
+  if (/[\x00-\x1f\x7f]/.test(clientIds)) {
+    throw new Error("BRIDGE_GEMINI_CLIENT_IDS must not contain control characters");
+  }
+  const geminiClientIds = new Set(clientIds.split(",").map((id) => id.trim()).filter(Boolean));
+  if (get("BRIDGE_GEMINI_CLIENT_ID", undefined) !== undefined || geminiClientIds.size === 0) {
+    geminiClientIds.add(required("BRIDGE_GEMINI_CLIENT_ID"));
+  }
   const allowedSubject = required("BRIDGE_ALLOWED_SUBJECT");
   // Identity asserted to the upstream server. It must NOT equal the server's
   // OWNER_USER_ID: WinMCP drops an owner claim that does not come from the
@@ -288,7 +295,7 @@ export function loadSettings(env = process.env) {
     upstreamClientKey,
     introspectionClientId,
     introspectionClientSecret,
-    geminiClientId,
+    geminiClientIds,
     allowedSubject,
     upstreamUser,
     declareElicitation,
@@ -343,7 +350,7 @@ function checkToken(claims, settings, nowSeconds) {
     claims?.active !== true ||
     claims.iss !== settings.issuer ||
     claims.sub !== settings.allowedSubject ||
-    claims.client_id !== settings.geminiClientId ||
+    !settings.geminiClientIds.has(claims.client_id) ||
     !audOk ||
     !Number.isSafeInteger(claims.exp) ||
     claims.exp <= now ||
@@ -539,7 +546,13 @@ export function createServer(settings) {
     let upstream;
     try {
       upstream = await forward(forwardBody);
-    } catch {
+    } catch (err) {
+      if (err?.name === "TimeoutError" || err?.name === "AbortError") {
+        return sendJson(res, 504, {
+          error: "upstream_timeout",
+          message: "Upstream tool call timed out. For long-running commands, use execute_command(background=true) and poll with command_task.",
+        });
+      }
       return sendJson(res, 502, { error: "upstream_unavailable" });
     }
     const contentType = upstream.response.headers.get("content-type");

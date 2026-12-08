@@ -1,13 +1,13 @@
-# Build report â€” winmcp-oauth-as
+# Build report â€?winmcp-oauth-as
 
 Date: 2026-12-03
-Location: `~/workspace/winmcp-oauth-as/` (local build only â€” nothing was
+Location: `~/workspace/winmcp-oauth-as/` (local build only â€?nothing was
 touched in `F:\win_MCP` and no production config was changed)
 
 ## What was built
 
 A minimal, zero-dependency (Node.js stdlib only) OAuth 2.1 authorization
-server for the WinMCP â†’ Gemini web integration. It is the authorization
+server for the WinMCP â†?Gemini web integration. It is the authorization
 server only; the existing `oauth-bridge` (127.0.0.1:3010) stays the
 resource server and validates tokens solely via RFC 7662 introspection
 against this AS.
@@ -24,24 +24,24 @@ against this AS.
 ### Endpoints implemented
 
 - `GET /.well-known/oauth-authorization-server` and `/.well-known/openid-configuration`
-  (no `registration_endpoint` â€” manual registration only, as specified)
-- `GET /authorize` â€” validates response_type, exact client/redirect/resource,
+  (no `registration_endpoint` â€?manual registration only, as specified)
+- `GET /authorize` â€?validates response_type, exact client/redirect/resource,
   S256 PKCE, `mcp:ping` scope; renders PIN + consent page; bad redirect_uri
-  â†’ 400 JSON, never redirects to an unregistered URI
-- `POST /authorize` â€” constant-time PIN check, consent required, single-use
-  code (10 min), 10 failed PIN attempts / 15 min / IP â†’ 429
-- `POST /token` â€” `authorization_code` (code + redirect + PKCE verified) and
+  â†?400 JSON, never redirects to an unregistered URI
+- `POST /authorize` â€?constant-time PIN check, consent required, single-use
+  code (10 min), 10 failed PIN attempts / 15 min / IP â†?429
+- `POST /token` â€?`authorization_code` (code + redirect + PKCE verified) and
   `refresh_token` (rotates; old refresh token dies). Issues HS256 JWT
   (15 min, `iss`/`sub`/`aud`/`client_id`/`scope`/`exp`/`iat`/`jti`) +
   opaque 256-bit refresh token (30 days)
-- `POST /revoke` â€” introspection `client_secret_basic` or the public Gemini
+- `POST /revoke` â€?introspection `client_secret_basic` or the public Gemini
   client for its own tokens; revoking either token kills the pair; always
   200 for unknown tokens (RFC 7009)
-- `POST /introspect` â€” introspection `client_secret_basic` only; returns
+- `POST /introspect` â€?introspection `client_secret_basic` only; returns
   exactly the fields the bridge checks (`active`, `iss`, `sub`, `client_id`,
   `aud`, `exp`, `scope`, `token_type`, `iat`, `jti`); unknown/expired/revoked
-  â†’ `{"active": false}`
-- `GET /health` â€” liveness only
+  â†?`{"active": false}`
+- `GET /health` â€?liveness only
 
 ### Storage & security
 
@@ -54,25 +54,25 @@ against this AS.
 
 ## Test results
 
-`node --test test/auth-server.test.mjs` â€” **12/12 pass**:
+`node --test test/auth-server.test.mjs` â€?**12/12 pass**:
 
 ```
-âœ” discovery metadata has all required fields, no registration_endpoint
-âœ” authorize rejects bad redirect_uri with 400 and never redirects elsewhere
-âœ” authorize rejects missing PKCE and wrong client
-âœ” authorize rejects wrong PIN
-âœ” happy path: authorize -> code -> token -> introspect passes bridge-style checks
-âœ” PKCE mismatch is rejected
-âœ” authorization code reuse is rejected
-âœ” refresh rotates: old refresh token is dead, new tokens work
-âœ” revoke kills access + refresh tokens
-âœ” introspect rejects wrong credentials
-âœ” expired token introspects inactive
-âœ” unsupported grant type is rejected
-â„¹ tests 12
-â„¹ pass 12
-â„¹ fail 0
-â„¹ duration_ms 351.292446
+âœ?discovery metadata has all required fields, no registration_endpoint
+âœ?authorize rejects bad redirect_uri with 400 and never redirects elsewhere
+âœ?authorize rejects missing PKCE and wrong client
+âœ?authorize rejects wrong PIN
+âœ?happy path: authorize -> code -> token -> introspect passes bridge-style checks
+âœ?PKCE mismatch is rejected
+âœ?authorization code reuse is rejected
+âœ?refresh rotates: old refresh token is dead, new tokens work
+âœ?revoke kills access + refresh tokens
+âœ?introspect rejects wrong credentials
+âœ?expired token introspects inactive
+âœ?unsupported grant type is rejected
+â„?tests 12
+â„?pass 12
+â„?fail 0
+â„?duration_ms 351.292446
 ```
 
 CLI smoke test also passed: started with `node --env-file=.env.oauth-as
@@ -86,16 +86,15 @@ afterwards).
    (suggested `F:\win_MCP\oauth-as\`, next to `oauth-bridge/`).
 2. **`.env.oauth-as` values**: generate a real owner PIN (8+ chars) and a
    real JWT secret (32+ chars), set `AS_GEMINI_CLIENT_ID` to the Gemini
-   client id, and set the introspection client id/secret â€” the same pair
+   client id, and set the introspection client id/secret â€?the same pair
    the bridge is configured with (`BRIDGE_INTROSPECTION_CLIENT_ID` /
    `BRIDGE_INTROSPECTION_CLIENT_SECRET`). No `.env.oauth-as` file was
    created here, so no secret exists yet.
-3. **Tunnel**: add `mcp-test.zxc66.asia` routing per the README table
-   (AS paths â†’ 127.0.0.1:3011, `/mcp` + protected-resource metadata â†’
-   127.0.0.1:3010). Production `mcp.zxc66.asia` routing untouched.
+3. **Tunnel**: add `mcp-test.example.com` routing per the README table
+   (AS paths â†?127.0.0.1:3011, `/mcp` + protected-resource metadata â†?   127.0.0.1:3010). Production `mcp.example.com` routing untouched.
 4. **Bridge config**: point `BRIDGE_INTROSPECTION_URL` at this AS's
    `/introspect` and confirm `BRIDGE_ISSUER` / `BRIDGE_GEMINI_CLIENT_ID` /
    `BRIDGE_ALLOWED_SUBJECT` match the AS settings.
 5. **Gemini association**: run the acceptance checklist in README.md
-   (401 without token â†’ associate â†’ `ping`/`pong` â†’ refresh â†’ revoke
-   kills both tokens). Not done â€” needs the live tunnel + Gemini.
+   (401 without token â†?associate â†?`ping`/`pong` â†?refresh â†?revoke
+   kills both tokens). Not done â€?needs the live tunnel + Gemini.

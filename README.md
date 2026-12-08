@@ -23,6 +23,8 @@
 >
 > | 方式 | 适合谁 | 要不要写代码 |
 > |---|---|---|
+> | **本地通道指挥台 (`http://127.0.0.1:3101/`)** | 所有 Windows 用户（首选） | 不用（可视化看拓扑、动态拼装提示词/JSON） |
+> | **Gemini 网页版（OAuth 2.1 + PKCE）** | 在 Gemini 网页关联全部 44 个工具 | 不用（见 [oauth-prod/README.md](oauth-prod/README.md)） |
 > | 飞书 Aily | 日常在飞书里对话 | 不用 |
 > | MCP 客户端（桌面：Claude Desktop / Cline / Cursor；**手机：豆包 App**） | 想用现成客户端操作本机 | 不用 |
 > | 纯 API 桥接（DeepSeek / OpenAI / 本地 Ollama…） | 只有 API key，客户端不支持 MCP | 不用（仓库自带） |
@@ -77,7 +79,9 @@ OWNER_COMMAND_POLICY=approval
 
 `AUTH_MODE=none` 仅适合完全由你自己控制的个人入口。
 
-### 3. 客户端配对（只做一次）
+### 3. 客户端配对与本地通道指挥台（推荐）
+
+服务启动前，请先在 `.env` 配好自己的网关条件（公网接入填写 `PUBLIC_HOST` 或 `NGROK_DOMAIN`，仅本机使用则留空）并启动隧道；随后打开仅本机回环可访问的 **WinMCP 通道指挥台**（`http://127.0.0.1:3101/`）：可对照查看 5 节点全链路光学拓扑（MCP `3000` / OAuth 授权 `3012` / OAuth 桥接 `3020` / 公网隧道 `20241` / 公网入口）、OAuth 授权审计表与脱敏日志，并在「客户端接入」页直接按**对话式动态提示词**或**配置文件式 JSON** 一键签发和复制（地址与目录边界会自动同步你刚配好的网关环境）。如需命令行手动配对，按以下两层机制操作：
 
 外部客户端需要一个长期凭据，但手输 64 位密钥不现实，所以拆成两层：
 
@@ -201,7 +205,7 @@ Invoke-RestMethod http://127.0.0.1:3000/health
 完整恢复说明见 [`docs/MANUAL_CLOUDFLARE_TUNNEL_RECOVERY.md`](docs/MANUAL_CLOUDFLARE_TUNNEL_RECOVERY.md)。
 
 **回滚备用：ngrok。** 观察期内如公网中断超过 5 分钟且原因未明，可按
-[CLOUDFLARE_TUNNEL_MIGRATION.md](docs/CLOUDFLARE_TUNNEL_MIGRATION.md) 一键回滚：
+[MANUAL_CLOUDFLARE_TUNNEL_RECOVERY.md](docs/MANUAL_CLOUDFLARE_TUNNEL_RECOVERY.md) 快速恢复或回滚：
 先运行 `scripts\stop-cf-mcp.ps1`，再在 `.env` 恢复 `NGROK_DOMAIN` 与 `NGROK_AUTHTOKEN`，
 运行 `.\scripts\start-ngrok.ps1`，并把 Aily endpoint 改回旧 ngrok 地址。不要把
 `mcp.example.com` 当作凭据，也不要把它复制给其他使用者。
@@ -241,6 +245,17 @@ x-aily-user: <your-own-OWNER_USER_ID>
 保存后，重新打开 Aily 对话，验证 `ping` 和工具发现，再关闭旧条目。若出现 `401`，检查配对密钥和 `Bearer ` 前缀；
 若能连接但不能使用 owner 工具，检查绑定和 `x-aily-user`，PIN 模式下还要先调用 `auth`。
 
+### 8. 在 Gemini 网页版接入（OAuth 2.1 + PKCE）
+
+Gemini 网页版通过 `oauth-prod/` 下的独立授权服务（`127.0.0.1:3012`）与桥接服务（`127.0.0.1:3020`）接入全部 44 个生产工具：
+
+1. 按 [oauth-prod/README.md](oauth-prod/README.md) 在 `oauth-prod/` 下配置 `.env.oauth-as-prod` 与 `.env.oauth-bridge-prod`，并在其中**自行设定** `AS_OWNER_PIN`（至少 8 位，不是随机验证码，授权页内也提供 `?` 提示说明）。
+2. 打开本地工作台 `http://127.0.0.1:3101/`，在「Gemini 账号」卡片里填 client_id 与回调地址，保存并重启通道。面板会同时写入两个 OAuth 环境文件，避免只登记一半导致授权成功却调用 401。
+3. 在 Gemini 网页打开自定义 MCP，填写你的公网 `https://<your-domain>/mcp` 与上面登记的 client_id（公有客户端，密钥栏留空），重定向 URI 用 Gemini 生成的那个原样登记。
+4. 点击关联后会打开 WinMCP OAuth 授权页，输入你设定的 `AS_OWNER_PIN` 批准后自动跳转回 Gemini 完成绑定。
+
+**多个 Google 账号**：每个账号在 Gemini 里建连接器都会拿到不同的回调地址，所以每个账号都要在面板里单独登记一条 `client_id` + `redirect_uri`。它们共用同一个 `/mcp` 地址、同一个 PIN、同一份 owner 权限——第二个账号看到的能力和第一个完全一样。手工维护时用 `AS_GEMINI_CLIENTS`（`client_id|redirect_uri` 逗号分隔）与 `BRIDGE_GEMINI_CLIENT_IDS`（client_id 逗号分隔）；旧的单值 `AS_GEMINI_CLIENT_ID` / `AS_GEMINI_REDIRECT_URI` / `BRIDGE_GEMINI_CLIENT_ID` 仍可用。
+
 ## Android 与 Windows 本地开发环境
 
 项目内提供 [个人 MCP 接入教学 Skill](skills/personal-mcp-onboarding/SKILL.md)。它适合
@@ -260,7 +275,7 @@ x-aily-user: <your-own-OWNER_USER_ID>
 检查这个 Windows 原生项目需要的 MSVC、Windows SDK 和 CMake 环境。
 ```
 
-## 能力概览：44 个工具
+## 能力概览：46 个工具
 
 工具清单由服务在 `tools/list` 中实际返回；Aily 的文字总结可能合并或漏列工具，
 应以该响应和 `/health` 为准。
@@ -270,7 +285,8 @@ x-aily-user: <your-own-OWNER_USER_ID>
 | 连通与授权 | `ping`、`auth`、`list_allowed_directories` |
 | 客户端管理 | `manage_clients`（owner 专用：签发配对码、列出已配对客户端、按 id 或 label 单独吊销） |
 | 文件与目录 | `read_file`、`write_file`、`edit_file`、`create_directory`、`list_directory`、`move_file`、`search_files`、`search_content`、`get_file_info`、`compare_files`、`apply_patch` |
-| 命令与 Git | `execute_command`、`git_status`、`git_diff` |
+| 命令与 Git | `execute_command`（支持 `background=true` 异步后台执行）、`command_task`（短长轮询探活、增量日志与进程树终止）、`git_status`、`git_diff` |
+| 浏览器控制 | `browser_control`（仅 owner；通过 WinMCP Browser Bridge 9334 端口控制本机 Chrome 标签页、快照、点击、输入、截图等） |
 | 结构化 Git | `git_workflow`（固定 Git 工作流 action） |
 | 网络与任务 | `web_fetch`、`todo_write`、`todo_read`、`ask_user` |
 | 开发环境 | `get_development_task`、`list_development_tasks`、`read_development_task_logs`、`cancel_development_task`、`inspect_development_environment`、`plan_environment_changes`、`apply_environment_plan`、`android_development`、`windows_development`、`node_development`、`python_development`、`java_development`、`manage_development_project` |
@@ -395,6 +411,9 @@ Android Studio SDK Manager 或 Visual Studio Installer 的手动步骤安装相�
 ```text
 win_mcp/
 ├── src/                         # MCP 服务、鉴权、工具和安全边界
+├── panel/                       # 本机回环通道指挥台（http://127.0.0.1:3101）
+├── oauth-prod/                  # 生产 OAuth 2.1 授权服务、桥接与游戏化授权前端
+├── broker/                      # Windows 提权环境变更代理（C#）
 ├── scripts/                     # Windows 启动器与辅助脚本
 ├── skills/
 │   └── personal-mcp-onboarding/ # 个人电脑接入教学 Skill
