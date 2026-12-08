@@ -363,6 +363,8 @@ test("refresh rotates: old refresh token is dead, new tokens work", async () => 
   assert.equal((await reuse.json()).error, "invalid_grant");
   const { body } = await introspect(rotated.access_token);
   bridgeStyleChecks(body);
+  const { body: oldAccessBody } = await introspect(first.access_token);
+  assert.equal(oldAccessBody.active, true);
 });
 
 test("revoke kills access + refresh tokens", async () => {

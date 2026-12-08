@@ -79,3 +79,4 @@ local-workspaces.json
 
 # DSH browser plugin: a local bundle, not part of this server
 /dsh-browser-bundle/
+browser-bridge/extension/auto-config.json

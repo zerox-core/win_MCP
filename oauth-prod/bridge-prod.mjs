@@ -41,8 +41,8 @@ export const META_PATH = "/.well-known/oauth-protected-resource";
 export const MAX_INTROSPECTION_BYTES = 16 * 1024;
 export const MAX_BODY_BYTES = 16 * 1024 * 1024; // 16 MB (file contents travel through here)
 export const INTROSPECTION_TIMEOUT_MS = 3000;
-export const UPSTREAM_TIMEOUT_MS = 120_000; // 2 min (long tool calls)
-export const MAX_PENDING_INTROSPECTIONS = 8;
+export const UPSTREAM_TIMEOUT_MS = 85_000; // <100s Cloudflare 524 origin timeout
+export const MAX_PENDING_INTROSPECTIONS = 32;
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "[::1]", "localhost"]);
 const APPROVAL_COMMAND = `node "${fileURLToPath(new URL("./approve.mjs", import.meta.url))}"`;
@@ -546,7 +546,13 @@ export function createServer(settings) {
     let upstream;
     try {
       upstream = await forward(forwardBody);
-    } catch {
+    } catch (err) {
+      if (err?.name === "TimeoutError" || err?.name === "AbortError") {
+        return sendJson(res, 504, {
+          error: "upstream_timeout",
+          message: "Upstream tool call timed out. For long-running commands, use execute_command(background=true) and poll with command_task.",
+        });
+      }
       return sendJson(res, 502, { error: "upstream_unavailable" });
     }
     const contentType = upstream.response.headers.get("content-type");

@@ -1,0 +1,28 @@
+{
+  "clis": [
+    {
+      "name": "codex",
+      "summary": "OpenAI Codex coding agent CLI",
+      "example": "codex exec \"<prompt>\"",
+      "longRunning": true
+    },
+    {
+      "name": "claude",
+      "summary": "Claude Code CLI",
+      "example": "claude -p \"<prompt>\"",
+      "longRunning": true
+    },
+    {
+      "name": "agy",
+      "summary": "Local Agy coding/agent CLI",
+      "example": "agy \"<prompt>\"",
+      "longRunning": true
+    },
+    {
+      "name": "dsh",
+      "summary": "Local dsh CLI (run dsh --help if flags are unknown)",
+      "example": "dsh --help",
+      "longRunning": true
+    }
+  ]
+}

@@ -142,7 +142,8 @@ async function main() {
   // 可选：独立测试隧道（方案 B，UUID 显式指定）
   if (WITH_TUNNEL) {
     const tunnelLog = openSync(join(logDir, `test-tunnel-${stamp}.log`), 'a');
-    const tunnel = spawn('cloudflared', ['tunnel', '--config', TUNNEL_CONFIG, 'run', tunnelUuid], {
+    const tunnelProtocol = process.env['TEST_TUNNEL_PROTOCOL'] || 'http2';
+    const tunnel = spawn('cloudflared', ['tunnel', '--protocol', tunnelProtocol, '--config', TUNNEL_CONFIG, 'run', tunnelUuid], {
       cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
     });
     log(`测试隧道 pid=${tunnel.pid} uuid=${tunnelUuid} log=${join(logDir, `test-tunnel-${stamp}.log`)}`);

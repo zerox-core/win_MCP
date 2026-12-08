@@ -51,6 +51,7 @@ export const DEFAULT_ISSUER = "https://mcp-oauth.example.com";
 export const DEFAULT_RESOURCE_URL = "https://mcp-oauth.example.com/mcp";
 export const SCOPE = "mcp:full";
 export const ACCESS_TOKEN_TTL_S = 900; // 15 min
+export const ACCESS_TOKEN_REFRESH_GRACE_S = 60; // Keep old access token valid briefly across multi-window refreshes
 export const REFRESH_TOKEN_TTL_S = 30 * 24 * 60 * 60; // 30 days
 export const CODE_TTL_S = 600; // 10 min
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -684,9 +685,14 @@ export function createServer(settings) {
       if (effectiveClientId !== rec.client_id) {
         return oauthError(res, 400, "invalid_grant", "refresh token does not belong to this client");
       }
-      // Rotate: invalidate the old refresh token and its access token pair.
+      // Rotate: invalidate the old refresh token immediately, and give its paired
+      // access token a short grace window so other open Gemini tabs still using
+      // the previous access token do not get hit with an abrupt 401.
       rec.revoked = true;
-      if (tokens.access[rec.jti]) tokens.access[rec.jti].revoked = true;
+      const oldAccess = tokens.access[rec.jti];
+      if (oldAccess) {
+        oldAccess.graceExp = Math.min(oldAccess.exp, now + ACCESS_TOKEN_REFRESH_GRACE_S);
+      }
       saveTokens();
       const tokensOut = issueTokens(rec.client_id);
       return sendJson(res, 200, tokensOut, true);
@@ -758,7 +764,8 @@ export function createServer(settings) {
     if (resolved?.kind === "access" && resolved.payload) {
       const p = resolved.payload;
       const rec = resolved.rec;
-      const active = Boolean(rec) && !rec.revoked && p.exp > now;
+      const effectiveExp = rec?.graceExp !== undefined ? Math.min(p.exp, rec.graceExp) : p.exp;
+      const active = Boolean(rec) && !rec.revoked && effectiveExp > now;
       if (!active) return sendJson(res, 200, { active: false }, true);
       return sendJson(res, 200, {
         active: true,

@@ -275,7 +275,7 @@ Gemini 网页版通过 `oauth-prod/` 下的独立授权服务（`127.0.0.1:3012`
 检查这个 Windows 原生项目需要的 MSVC、Windows SDK 和 CMake 环境。
 ```
 
-## 能力概览：44 个工具
+## 能力概览：46 个工具
 
 工具清单由服务在 `tools/list` 中实际返回；Aily 的文字总结可能合并或漏列工具，
 应以该响应和 `/health` 为准。
@@ -285,7 +285,8 @@ Gemini 网页版通过 `oauth-prod/` 下的独立授权服务（`127.0.0.1:3012`
 | 连通与授权 | `ping`、`auth`、`list_allowed_directories` |
 | 客户端管理 | `manage_clients`（owner 专用：签发配对码、列出已配对客户端、按 id 或 label 单独吊销） |
 | 文件与目录 | `read_file`、`write_file`、`edit_file`、`create_directory`、`list_directory`、`move_file`、`search_files`、`search_content`、`get_file_info`、`compare_files`、`apply_patch` |
-| 命令与 Git | `execute_command`、`git_status`、`git_diff` |
+| 命令与 Git | `execute_command`（支持 `background=true` 异步后台执行）、`command_task`（短长轮询探活、增量日志与进程树终止）、`git_status`、`git_diff` |
+| 浏览器控制 | `browser_control`（仅 owner；通过 WinMCP Browser Bridge 9334 端口控制本机 Chrome 标签页、快照、点击、输入、截图等） |
 | 结构化 Git | `git_workflow`（固定 Git 工作流 action） |
 | 网络与任务 | `web_fetch`、`todo_write`、`todo_read`、`ask_user` |
 | 开发环境 | `get_development_task`、`list_development_tasks`、`read_development_task_logs`、`cancel_development_task`、`inspect_development_environment`、`plan_environment_changes`、`apply_environment_plan`、`android_development`、`windows_development`、`node_development`、`python_development`、`java_development`、`manage_development_project` |
