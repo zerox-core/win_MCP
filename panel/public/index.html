@@ -47,48 +47,65 @@
 
           <!-- Row 2: 接入内容 (左) + 安全水位与设备管理 (右) -->
           <div class="main-split">
-            <div class="card">
-              <div class="card-head">
-                <h2 class="card-title">客户端接入</h2>
-                <span class="card-meta">选你客户端实际的能力，内容会跟着变</span>
-              </div>
-
-              <div class="mode-picker" id="mode-picker">
-                <button type="button" class="mode-card active" data-mode="connector">
-                  <strong>自动连接器</strong>
-                  <span>客户端自己会说 MCP：Gemini 网页、Aily、豆包、Claude Desktop、Cursor、Cline</span>
-                </button>
-                <button type="button" class="mode-card" data-mode="manual">
-                  <strong>手动协议</strong>
-                  <span>只有 HTTP 能力：纯 API 模型、无连接器的编排平台、代码沙盒</span>
-                </button>
-              </div>
-
-              <div class="form-grid-2">
-                <div class="field">
-                  <label for="inp-label">客户端备注名（写入请求头）</label>
-                  <input id="inp-label" type="text" value="cloud-agent-01" maxlength="64" />
+            <div class="main-left">
+              <div class="card">
+                <div class="card-head">
+                  <h2 class="card-title">客户端接入</h2>
+                  <span class="card-meta">选你客户端实际的能力，内容会跟着变</span>
                 </div>
-                <div class="field">
-                  <label for="inp-host">网关域名（同步 .env PUBLIC_HOST / NGROK）</label>
-                  <input id="inp-host" type="text" placeholder="未配公网域名时走 127.0.0.1:3000" maxlength="128" />
+
+                <div class="mode-picker" id="mode-picker">
+                  <button type="button" class="mode-card active" data-mode="connector">
+                    <strong>自动连接器</strong>
+                    <span>客户端自己会说 MCP：Gemini 网页、Aily、豆包、Claude Desktop、Cursor、Cline</span>
+                  </button>
+                  <button type="button" class="mode-card" data-mode="manual">
+                    <strong>手动协议</strong>
+                    <span>只有 HTTP 能力：纯 API 模型、无连接器的编排平台、代码沙盒</span>
+                  </button>
                 </div>
+
+                <div class="form-grid-2">
+                  <div class="field">
+                    <label for="inp-label">客户端备注名（写入请求头）</label>
+                    <input id="inp-label" type="text" value="cloud-agent-01" maxlength="64" />
+                  </div>
+                  <div class="field">
+                    <label for="inp-host">网关域名（同步 .env PUBLIC_HOST / NGROK）</label>
+                    <input id="inp-host" type="text" placeholder="未配公网域名时走 127.0.0.1:3000" maxlength="128" />
+                  </div>
+                </div>
+
+                <div class="chip-row" id="var-chips"></div>
+                <pre class="code-box" id="code-box"></pre>
+                <div class="manual-panel" id="manual-panel" hidden></div>
+
+                <div class="action-bar">
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button type="button" class="btn-primary" id="btn-mint">签发独立密钥并注入</button>
+                    <button type="button" class="btn-sm" id="btn-copy-prompt" style="height:36px;padding:0 14px;">一键复制</button>
+                    <button type="button" class="btn-sm" id="btn-copy-json" style="height:36px;padding:0 14px;">复制 JSON 配置</button>
+                  </div>
+                  <span class="card-meta" id="prompt-meta">未签发独立密钥（占位预览）</span>
+                </div>
+
+                <div id="provision-result" class="provision-result" hidden></div>
               </div>
 
-              <div class="chip-row" id="var-chips"></div>
-              <pre class="code-box" id="code-box"></pre>
-              <div class="manual-panel" id="manual-panel" hidden></div>
-
-              <div class="action-bar">
-                <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                  <button type="button" class="btn-primary" id="btn-mint">签发独立密钥并注入</button>
-                  <button type="button" class="btn-sm" id="btn-copy-prompt" style="height:36px;padding:0 14px;">一键复制</button>
-                  <button type="button" class="btn-sm" id="btn-copy-json" style="height:36px;padding:0 14px;">复制 JSON 配置</button>
+              <!-- 审计卡片跟随左栏，避免被较高的右栏撑出空白 -->
+              <div class="card">
+                <div class="card-head">
+                  <h2 class="card-title">通道延迟与 OAuth 授权审计</h2>
+                  <span class="card-meta" id="rtt-label">探测中…</span>
                 </div>
-                <span class="card-meta" id="prompt-meta">未签发独立密钥（占位预览）</span>
+                <canvas class="wave-canvas" id="wave-canvas"></canvas>
+                <div class="table-wrap">
+                  <table>
+                    <thead><tr><th>结果</th><th>回调目标域</th><th class="r">时间</th></tr></thead>
+                    <tbody id="audit-tbody"></tbody>
+                  </table>
+                </div>
               </div>
-
-              <div id="provision-result" class="provision-result" hidden></div>
             </div>
 
             <div class="right-stack">
@@ -144,22 +161,8 @@
             </div>
           </div>
 
-          <!-- Row 3: 延迟波形与 OAuth 审计 (左) + 守护日志 (右) -->
-          <div class="bottom-split">
-            <div class="card">
-              <div class="card-head">
-                <h2 class="card-title">通道延迟与 OAuth 授权审计</h2>
-                <span class="card-meta" id="rtt-label">探测中…</span>
-              </div>
-              <canvas class="wave-canvas" id="wave-canvas"></canvas>
-              <div class="table-wrap">
-                <table>
-                  <thead><tr><th>结果</th><th>回调目标域</th><th class="r">时间</th></tr></thead>
-                  <tbody id="audit-tbody"></tbody>
-                </table>
-              </div>
-            </div>
-
+          <!-- Row 3: 守护日志（审计已并入左栏，避免重复 id） -->
+          <div class="bottom-split bottom-split-single">
             <div class="card">
               <div class="card-head">
                 <h2 class="card-title">守护通道日志（已自动脱敏）</h2>
