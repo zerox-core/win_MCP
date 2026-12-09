@@ -197,11 +197,24 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   gap: 5px;
 }
 .svc-card.down { border-color: rgba(255, 69, 58, 0.55); background: var(--red-soft); }
+.svc-card.optional { border-style: dashed; }
+.svc-card.optional.standby { background: var(--surface); border-color: var(--line-strong); opacity: 0.82; }
 
 .svc-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.svc-name { font-weight: 600; font-size: 13px; }
+.svc-name { font-weight: 600; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; }
+.svc-ext-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  color: var(--sec);
+  line-height: 1.4;
+}
 .svc-ms { font-family: var(--mono); font-size: 11.5px; font-weight: 600; color: var(--green); }
 .svc-card.down .svc-ms { color: var(--red); }
+.svc-card.optional.standby .svc-ms { color: var(--muted); }
 .svc-desc { font-size: 11.5px; color: var(--sec); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .svc-port { font-family: var(--mono); font-size: 11px; color: var(--muted); }
 
@@ -531,6 +544,7 @@ tbody tr:last-child td { border-bottom: none; }
 .pill-tag.ok { background: var(--green-soft); color: var(--green); }
 .pill-tag.err { background: var(--red-soft); color: var(--red); }
 .pill-tag.warn { background: var(--amber-soft); color: var(--amber); }
+.pill-tag.muted { background: var(--surface-3); color: var(--muted); }
 
 /* Row 3 — log only now; the audit card moved into the left column. */
 .bottom-split { display: grid; grid-template-columns: 1fr; gap: 12px; }

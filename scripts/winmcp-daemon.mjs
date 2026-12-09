@@ -191,6 +191,24 @@ const CHILDREN = [
     env: () => ({ ...baseEnv(), ...parseEnvFile(join(ROOT, '.env')) }),
     ownership: /[\\/]panel[\\/]server\.mjs/i,
   },
+  {
+    // Optional browser-control relay (127.0.0.1:9334). Supervised automatically
+    // when local `browser-bridge/server/bridge-server.mjs` exists, and skipped
+    // cleanly on installs that do not include the optional browser extension.
+    name: 'browser-bridge',
+    label: 'browser control bridge',
+    port: Number(parseEnvFile(join(ROOT, '.env')).BROWSER_BRIDGE_PORT || 9334),
+    required: existsSync(join(ROOT, 'browser-bridge', 'server', 'bridge-server.mjs')),
+    command: process.execPath,
+    args: ['browser-bridge/server/bridge-server.mjs'],
+    cwd: ROOT,
+    env: () => {
+      const dotEnv = parseEnvFile(join(ROOT, '.env'));
+      const port = Number(dotEnv.BROWSER_BRIDGE_PORT || 9334);
+      return { ...baseEnv(), BRIDGE_PORT: String(port) };
+    },
+    ownership: /browser-bridge[\\/]server[\\/]bridge-server\.mjs/i,
+  },
 ];
 
 // ---------------------------------------------------------------------------

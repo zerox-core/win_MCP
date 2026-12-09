@@ -578,7 +578,7 @@ function readDaemonLogs(limit = 28) {
 const BROWSER_BRIDGE_PORT = Number(process.env.BROWSER_BRIDGE_PORT || 9334);
 async function probeBrowserBridge() {
   const result = await probe(BROWSER_BRIDGE_PORT, "/health");
-  if (!result.ok) return { reachable: false, latencyMs: result.latencyMs, profiles: [], detail: "未启动或未连接扩展" };
+  if (!result.ok) return { reachable: false, latencyMs: result.latencyMs, profiles: [], detail: "未启用（可选拓展）" };
   try {
     const parsed = JSON.parse(result.body);
     const profiles = Array.isArray(parsed.profiles) ? parsed.profiles : [];
@@ -1410,7 +1410,7 @@ async function handleApi(req, res, pathname) {
         { name: "OAuth 授权服务", port: AUTH_PORT, reachable: auth.ok, latencyMs: auth.latencyMs },
         { name: "OAuth 桥接", port: BRIDGE_PORT, reachable: bridge.ok, latencyMs: bridge.latencyMs },
         { name: "公网隧道", port: TUNNEL_METRICS_PORT, reachable: tunnel.ok, latencyMs: tunnel.latencyMs },
-        { name: "浏览器桥", port: BROWSER_BRIDGE_PORT, reachable: browserBridge.reachable, latencyMs: browserBridge.latencyMs, detail: browserBridge.detail },
+        { name: "浏览器桥", port: BROWSER_BRIDGE_PORT, optional: true, reachable: browserBridge.reachable, latencyMs: browserBridge.latencyMs, detail: browserBridge.detail },
       ],
       toolProfile: (values.MCP_TOOL_PROFILE || "full").trim().toLowerCase() === "compact" ? "compact" : "full",
       browserBridge: { port: BROWSER_BRIDGE_PORT, reachable: browserBridge.reachable, profiles: browserBridge.profiles },

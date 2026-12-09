@@ -383,46 +383,66 @@ function renderOverview(data) {
   const ep = currentEndpoint();
   el("ep-display").textContent = ep;
 
-  const nodes = services.map((s) => ({
+  const coreServices = services.filter((s) => !s.optional);
+  const optionalServices = services.filter((s) => s.optional);
+
+  const coreNodes = coreServices.map((s) => ({
     name: s.name,
     desc: s.detail || SVC_DESCS[s.name] || "本地服务",
     port: `127.0.0.1:${s.port}`,
     up: Boolean(s.reachable),
+    optional: false,
     ms: s.reachable ? (typeof s.latencyMs === "number" ? `${s.latencyMs}ms` : "OK") : "离线",
   }));
-  nodes.push({
+  coreNodes.push({
     name: data.connection?.isPublic ? "公网网关" : "本机入口",
     desc: currentHost() || "仅 127.0.0.1 访问",
     port: data.connection?.isPublic ? "HTTPS / TLS" : "LOOPBACK",
     up: Boolean(mcpSvc?.reachable) && (!data.connection?.isPublic || Boolean(tunSvc?.reachable)),
+    optional: false,
     ms: data.connection?.isPublic ? "HTTPS" : "LOCAL",
   });
+  const extNodes = optionalServices.map((s) => ({
+    name: s.name,
+    desc: s.detail || SVC_DESCS[s.name] || "可选拓展",
+    port: `127.0.0.1:${s.port}`,
+    up: Boolean(s.reachable),
+    optional: true,
+    ms: s.reachable ? (typeof s.latencyMs === "number" ? `${s.latencyMs}ms` : "OK") : "待机",
+  }));
+  const nodes = [...coreNodes, ...extNodes];
 
-  const upCount = nodes.filter((n) => n.up).length;
+  const upCount = coreNodes.filter((n) => n.up).length;
   const chip = el("sys-chip");
   const txt = el("sys-text");
-  if (upCount === nodes.length) {
+  if (upCount === coreNodes.length) {
     chip.className = "status-chip";
     const modeTag = data.toolProfile === "compact" ? "compact" : "full";
     const toolLabel = typeof mcpSvc?.toolCount === "number" ? `${mcpSvc.toolCount} 工具 (${modeTag})` : modeTag;
-    txt.textContent = `${upCount}/${nodes.length} 在线 · ${toolLabel}`;
+    txt.textContent = `${upCount}/${coreNodes.length} 在线 · ${toolLabel}`;
   } else if (mcpSvc?.reachable) {
     chip.className = "status-chip warn";
-    txt.textContent = `${upCount}/${nodes.length} 部分离线`;
+    txt.textContent = `${upCount}/${coreNodes.length} 部分离线`;
   } else {
     chip.className = "status-chip bad";
     txt.textContent = "MCP 核心离线";
   }
 
-  el("service-grid").innerHTML = nodes.map((n) => `
-    <div class="svc-card ${n.up ? "" : "down"}">
+  el("service-grid").innerHTML = nodes.map((n) => {
+    const cls = n.optional
+      ? `svc-card optional${n.up ? "" : " standby"}`
+      : `svc-card${n.up ? "" : " down"}`;
+    const badge = n.optional ? '<span class="svc-ext-tag">拓展</span>' : "";
+    return `
+    <div class="${cls}">
       <div class="svc-top">
-        <span class="svc-name">${escapeHtml(n.name)}</span>
+        <span class="svc-name">${escapeHtml(n.name)}${badge}</span>
         <span class="svc-ms">${escapeHtml(n.ms)}</span>
       </div>
       <div class="svc-desc" title="${escapeHtml(n.desc)}">${escapeHtml(n.desc)}</div>
       <div class="svc-port">${escapeHtml(n.port)}</div>
-    </div>`).join("");
+    </div>`;
+  }).join("");
 
   const readMb = Math.round((Number(envVal("MAX_READ_BYTES", 10485760)) || 10485760) / 1024 / 1024);
   const timeoutS = Math.round((Number(envVal("COMMAND_TIMEOUT_MS", 30000)) || 30000) / 1000);
@@ -840,8 +860,8 @@ function renderWizard() {
         <div class="wiz-check-list">
           ${services.map((s) => `
             <div class="wiz-check">
-              <span><strong>${escapeHtml(s.name)}</strong> <span class="mono" style="color:var(--muted);">:${s.port}</span></span>
-              <span class="pill-tag ${s.reachable ? "ok" : "err"}">${s.reachable ? (s.latencyMs ?? 0) + "ms 在线" : "离线"}</span>
+              <span><strong>${escapeHtml(s.name)}</strong>${s.optional ? ' <span class="svc-ext-tag">拓展</span>' : ""} <span class="mono" style="color:var(--muted);">:${s.port}</span></span>
+              <span class="pill-tag ${s.reachable ? "ok" : (s.optional ? "muted" : "err")}">${s.reachable ? (s.latencyMs ?? 0) + "ms 在线" : (s.optional ? "待机" : "离线")}</span>
             </div>`).join("")}
         </div>
         <div class="wiz-foot">
