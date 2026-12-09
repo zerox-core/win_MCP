@@ -10,6 +10,7 @@ const ui = {
   mode: "connector", // connector | manual
   logFilter: "all",
   label: "cloud-agent-01",
+  grantOwner: true,
   hostOverride: null,
   issuedKey: null,
   issuedLabel: null,
@@ -186,9 +187,13 @@ function getAllowedDirsSummary() {
 // ---------------------------------------------------------------------------
 
 function getConnectionContext() {
+  const label = ui.issuedLabel || ui.label.trim() || "cloud-agent-01";
+  const ownerUserId = ui.lastState?.connection?.ownerUserId || "owner";
   return {
     ep: currentEndpoint(),
-    label: ui.issuedLabel || ui.label.trim() || "cloud-agent-01",
+    label,
+    headerUser: ui.grantOwner ? ownerUserId : label,
+    grantOwner: Boolean(ui.grantOwner),
     // The freshly minted key lives in this JS variable only, never in storage.
     // It has to be rendered to the operator so it can be copied once — that is
     // the whole point of the mint button — so its protection is the panel being
@@ -222,7 +227,7 @@ function buildManualExamples(label) {
 }
 
 function buildConnectorPrompt() {
-  const { ep, label, key, headerName, dirs, gemini } = getConnectionContext();
+  const { ep, headerUser, key, headerName, dirs, gemini } = getConnectionContext();
 
   const lines = [
     "# 接入本机 WinMCP 通道",
@@ -231,7 +236,7 @@ function buildConnectorPrompt() {
     "",
     `- **MCP 端点**：\`${ep}\``,
     `- **Authorization**：\`Bearer ${key}\``,
-    `- **身份请求头**：\`${headerName}: ${label}\``,
+    `- **身份请求头**：\`${headerName}: ${headerUser}\``,
     `- **已授权工作目录**：\`${dirs}\``,
     "",
     "## 怎么判断走哪条路",
@@ -254,7 +259,7 @@ function buildConnectorPrompt() {
     "",
     "2. **没有连接器，仅支持发 HTTP 请求（手调 JSON-RPC 2.0）**",
     "   适用场景：你是纯 API 模型、代码沙盒，或仅提供通用 HTTP 请求工具的编排平台。",
-    `   - 向 \`POST ${ep}\` 发送 JSON-RPC 2.0 请求，请求头必须带齐 \`Authorization: Bearer ${key}\`、\`${headerName}: ${label}\`、\`Content-Type: application/json\`、\`Accept: application/json, text/event-stream\`。`,
+    `   - 向 \`POST ${ep}\` 发送 JSON-RPC 2.0 请求，请求头必须带齐 \`Authorization: Bearer ${key}\`、\`${headerName}: ${headerUser}\`、\`Content-Type: application/json\`、\`Accept: application/json, text/event-stream\`。`,
     "   - 严格按顺序初始化：",
     "     1. 发送 `initialize`（`protocolVersion: \"2025-03-26\"`）。若响应头返回 `Mcp-Session-Id`，后续所有请求必须原样回传该头，否则服务端会判会话丢失。",
     "     2. 发送 `tools/call` 调用 `ping` 验证链路。",
@@ -284,14 +289,14 @@ function buildConnectorPrompt() {
 }
 
 function buildManualSummary() {
-  const { ep, label, key, headerName, dirs } = getConnectionContext();
+  const { ep, label, headerUser, key, headerName, dirs } = getConnectionContext();
   const { initJson, pingJson } = buildManualExamples(label);
   return [
     "无连接器时按此配置，完整教程见：docs/connection-guide.md",
     "",
     `端点 URL: ${ep}`,
     `Authorization: Bearer ${key}`,
-    `身份头: ${headerName}: ${label}`,
+    `身份头: ${headerName}: ${headerUser}`,
     `授权目录: ${dirs}`,
     "内容类型: Content-Type: application/json",
     "接受类型: Accept: application/json, text/event-stream",
@@ -305,7 +310,7 @@ function buildManualSummary() {
 }
 
 function buildJsonConfig() {
-  const { ep, label, key, headerName } = getConnectionContext();
+  const { ep, headerUser, key, headerName } = getConnectionContext();
   return JSON.stringify({
     mcpServers: {
       winmcp: {
@@ -313,7 +318,7 @@ function buildJsonConfig() {
         url: ep,
         headers: {
           Authorization: `Bearer ${key}`,
-          [headerName]: label,
+          [headerName]: headerUser,
         },
       },
     },
@@ -466,9 +471,10 @@ function renderOverview(data) {
   el("cli-tbody").innerHTML = clients.length
     ? clients.map((c) => `
         <tr>
-          <td><strong>${escapeHtml(clientNote("paired", c.id) || c.label || "(未命名)")}</strong><div class="mono" style="color:var(--muted);">${escapeHtml(String(c.id).slice(0, 14))}…</div></td>
+          <td><strong>${escapeHtml(clientNote("paired", c.id) || c.label || "(未命名)")}</strong>${c.isOwner ? ' <span class="pill-tag ok">Owner</span>' : ""}${c.clientName ? ` <span class="pill-tag">${escapeHtml(c.clientName)}${c.clientVersion ? ` ${escapeHtml(c.clientVersion)}` : ""}</span>` : ""}<div class="mono" style="color:var(--muted);">${escapeHtml(String(c.id).slice(0, 14))}…</div></td>
           <td class="mono" style="color:var(--sec);">${escapeHtml(relativeTime(c.lastUsedAt))}</td>
           <td class="r">
+            <button type="button" class="btn-sm" data-owner-toggle-id="${escapeHtml(c.id)}" data-owner-next="${c.isOwner ? "false" : "true"}" data-owner-label="${escapeHtml(c.label || "未命名")}" style="height:24px;padding:0 8px;">${c.isOwner ? "取消 Owner" : "设为 Owner"}</button>
             <button type="button" class="btn-sm" data-copy-text="${escapeHtml(c.id)}" style="height:24px;padding:0 8px;">ID</button>
             <button type="button" class="btn-sm" data-paired-note="${escapeHtml(c.id)}">备注</button>
             <button type="button" class="btn-sm danger" data-revoke-id="${escapeHtml(c.id)}" data-revoke-label="${escapeHtml(c.label || "未命名")}" style="height:24px;padding:0 8px;">吊销</button>
@@ -528,7 +534,7 @@ function fingerprint(parts) {
 
 function renderManualPanel(ctx) {
   const host = el("manual-panel");
-  const sig = fingerprint([ctx.ep, ctx.label, ctx.key, ctx.headerName, ctx.dirs, ctx.minted]);
+  const sig = fingerprint([ctx.ep, ctx.label, ctx.headerUser, ctx.key, ctx.headerName, ctx.dirs, ctx.minted]);
   if (host.dataset.sig === sig) return;
   host.dataset.sig = sig;
 
@@ -538,7 +544,7 @@ function renderManualPanel(ctx) {
     { name: "Authorization 值", value: `Bearer ${ctx.key}`, copy: `Bearer ${ctx.key}`, minted: ctx.minted },
     { name: "Token 原值", value: ctx.key, copy: ctx.key, minted: ctx.minted },
     { name: "身份头名称", value: ctx.headerName, copy: ctx.headerName },
-    { name: "身份头值", value: ctx.label, copy: ctx.label },
+    { name: "身份头值", value: ctx.headerUser, copy: ctx.headerUser },
     { name: "授权目录", value: ctx.dirs, copy: ctx.dirs },
     { name: "Content-Type 值", value: "application/json", copy: "application/json" },
     { name: "Accept 值", value: "application/json, text/event-stream", copy: "application/json, text/event-stream" },
@@ -606,13 +612,13 @@ function renderPrompt() {
     box.hidden = false;
     copyPromptBtn.hidden = false;
 
-    const chipSig = fingerprint([ctx.ep, ctx.label, ctx.key, ctx.headerName, ctx.minted]);
+    const chipSig = fingerprint([ctx.ep, ctx.label, ctx.headerUser, ctx.key, ctx.headerName, ctx.minted]);
     if (chips.dataset.sig !== chipSig) {
       chips.dataset.sig = chipSig;
       const quickVars = [
         { title: "端点", display: ctx.ep, copy: ctx.ep },
         { title: "密钥", display: ctx.minted ? `Bearer ${ctx.key}` : "未签发（点击下方签发）", copy: `Bearer ${ctx.key}`, minted: ctx.minted },
-        { title: "身份头", display: `${ctx.headerName}: ${ctx.label}`, copy: `${ctx.headerName}: ${ctx.label}` },
+        { title: "身份头", display: `${ctx.headerName}: ${ctx.headerUser}`, copy: `${ctx.headerName}: ${ctx.headerUser}` },
       ];
       // Same rule as the manual panel: the copy chip carries an index, and the
       // value (which may be the bearer key) stays in this array only.
@@ -1270,7 +1276,7 @@ async function handleMint() {
     const res = await fetch("/api/pair/redeem", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ label }),
+      body: JSON.stringify({ label, grantOwner: ui.grantOwner }),
     });
     const result = await res.json();
     if (result.ok && result.clientKey) {
@@ -1279,7 +1285,7 @@ async function handleMint() {
       el("provision-result").hidden = true;
       renderPrompt();
       renderWizard();
-      toast("独立密钥已注入，请立即复制（仅显示这一次）");
+      toast(result.ownerGranted ? "独立密钥已注入并授予 Owner 权限（免重启生效）" : "独立密钥已注入，请立即复制（仅显示这一次）");
       await refresh();
     } else {
       renderProvisionNeedsAuth();
@@ -1298,7 +1304,7 @@ async function redeemNow(code) {
     const res = await fetch("/api/pair/redeem", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ label, ...(code ? { code } : {}) }),
+      body: JSON.stringify({ label, grantOwner: ui.grantOwner, ...(code ? { code } : {}) }),
     });
     const result = await res.json();
     if (result.ok && result.clientKey) {
@@ -1307,7 +1313,7 @@ async function redeemNow(code) {
       el("provision-result").hidden = true;
       renderPrompt();
       renderWizard();
-      toast("兑换成功，已注入接入内容");
+      toast(result.ownerGranted ? "兑换成功并已授予 Owner 权限（免重启生效）" : "兑换成功，已注入接入内容");
       await refresh();
       return true;
     }
@@ -1338,7 +1344,7 @@ async function restartAndGenerate() {
     const res = await fetch("/api/pair/restart-and-issue", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ label }),
+      body: JSON.stringify({ label, grantOwner: ui.grantOwner }),
     });
     const result = await res.json();
     if (result.ok && result.clientKey) {
@@ -1347,7 +1353,7 @@ async function restartAndGenerate() {
       el("provision-result").hidden = true;
       renderPrompt();
       renderWizard();
-      toast("重启并签发成功");
+      toast(result.ownerGranted ? "重启签发成功并已授予 Owner 权限" : "重启并签发成功");
       await refresh();
     } else {
       if (st) st.textContent = result.error || "签发失败";
@@ -1358,6 +1364,29 @@ async function restartAndGenerate() {
     toast(`失败：${e.message}`);
   } finally {
     if (btn) btn.disabled = false;
+  }
+}
+
+async function toggleClientOwner(id, nextOwner, label) {
+  try {
+    const res = await fetch("/api/clients/owner", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id, owner: nextOwner }),
+    });
+    const result = await res.json();
+    if (result.ok) {
+      if (result.restartRequired) {
+        toast(`已从 .env 移除「${label}」的 Owner 绑定，重启服务后生效`);
+      } else {
+        toast(nextOwner ? `已授予「${label}」Owner 权限（免重启生效）` : `已取消「${label}」的 Owner 权限`);
+      }
+      await refresh();
+    } else {
+      toast(result.error || "更新 Owner 权限失败");
+    }
+  } catch (e) {
+    toast(`更新 Owner 权限失败：${e.message}`);
   }
 }
 
@@ -1582,6 +1611,28 @@ document.addEventListener("click", async (e) => {
     return;
   }
 
+  const presetBtn = e.target.closest("[data-label-preset]");
+  if (presetBtn) {
+    const prefix = presetBtn.dataset.labelPreset;
+    const existing = (ui.lastState?.clients || []).map((c) => String(c.label || "").toLowerCase());
+    let n = 1;
+    while (existing.includes(`${prefix}-${String(n).padStart(2, "0")}`)) n += 1;
+    const nextLabel = `${prefix}-${String(n).padStart(2, "0")}`;
+    const input = el("inp-label");
+    if (input) input.value = nextLabel;
+    ui.label = nextLabel;
+    ui.issuedKey = null;
+    ui.issuedLabel = null;
+    renderPrompt();
+    return;
+  }
+
+  const ownerBtn = e.target.closest("[data-owner-toggle-id]");
+  if (ownerBtn) {
+    toggleClientOwner(ownerBtn.dataset.ownerToggleId, ownerBtn.dataset.ownerNext === "true", ownerBtn.dataset.ownerLabel);
+    return;
+  }
+
   const revBtn = e.target.closest("[data-revoke-id]");
   if (revBtn) { requestRevoke(revBtn.dataset.revokeId, revBtn.dataset.revokeLabel); return; }
 
@@ -1645,6 +1696,15 @@ el("inp-label").addEventListener("input", (e) => {
   ui.issuedLabel = null;
   renderPrompt();
 });
+
+const chkGrantOwner = el("chk-grant-owner");
+if (chkGrantOwner) {
+  chkGrantOwner.checked = ui.grantOwner;
+  chkGrantOwner.addEventListener("change", (e) => {
+    ui.grantOwner = Boolean(e.target.checked);
+    renderPrompt();
+  });
+}
 el("inp-host").addEventListener("input", (e) => {
   ui.hostOverride = e.target.value;
   if (ui.lastState) renderOverview(ui.lastState);

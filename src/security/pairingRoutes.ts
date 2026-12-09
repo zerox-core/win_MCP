@@ -25,7 +25,7 @@ import { timingSafeEqual } from "node:crypto";
 import { logger } from "../security/logger.js";
 import type { ClientRegistry, PairingCodeRegistry } from "../security/clientPairing.js";
 import { extractToken, isBoundOwnerToken } from "../security/auth.js";
-import { OWNER_USER_ID } from "../config.js";
+import { isOwnerClientId, OWNER_CLIENT_IDS, OWNER_USER_ID } from "../config.js";
 import { isAuthenticated } from "../auth/pinAuth.js";
 import { assertLoopbackRequest, authorizeLocalAdmin } from "./localAdmin.js";
 
@@ -184,9 +184,49 @@ export function registerPairingRoutes(options: PairingRoutesOptions): void {
     res.json({ ok: true, revoked });
   });
 
+  /** Local-only owner toggle so the panel can grant/revoke owner access without restarting. */
+  app.post("/clients/local-set-owner", (req: Request, res: Response) => {
+    if (!requireLocalAdmin(req, res)) return;
+    const body = bodyOf(req);
+    const identifier = body.id ?? body.label;
+    if (typeof identifier !== "string" || identifier.trim().length === 0) {
+      res.status(400).json({ ok: false, error: "id or label is required" });
+      return;
+    }
+    if (typeof body.owner !== "boolean") {
+      res.status(400).json({ ok: false, error: "owner boolean is required" });
+      return;
+    }
+    const updated = clients.setOwner(identifier, body.owner);
+    if (!updated) {
+      res.status(404).json({ ok: false, error: "client not found" });
+      return;
+    }
+    const ownerFromEnv = OWNER_CLIENT_IDS.includes(updated.id.toLowerCase());
+    logger.info("client_owner_updated_via_panel", {
+      clientId: updated.id,
+      label: updated.label,
+      owner: body.owner,
+      ownerFromEnv,
+    });
+    res.json({
+      ok: true,
+      client: {
+        ...updated,
+        isOwner: isOwnerClientId(updated.id),
+        ownerFromEnv,
+      },
+    });
+  });
+
   /** Local-only listing so the panel never needs an owner key to render. */
   app.get("/clients/local-list", (req: Request, res: Response) => {
     if (!requireLocalAdmin(req, res)) return;
-    res.json({ ok: true, clients: clients.list() });
+    const list = clients.list().map((client) => ({
+      ...client,
+      isOwner: isOwnerClientId(client.id),
+      ownerFromEnv: OWNER_CLIENT_IDS.includes(client.id.toLowerCase()),
+    }));
+    res.json({ ok: true, clients: list });
   });
 }

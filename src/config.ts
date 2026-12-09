@@ -378,10 +378,24 @@ export const OWNER_CLIENT_IDS: string[] = (() => {
 /** True when ANY owner id is configured. Kept for call sites that only gate. */
 export const OWNER_CLIENT_ID = OWNER_CLIENT_IDS[0] ?? "";
 
-/** True when `clientId` is one of the configured owners. */
+let dynamicOwnerClientChecker: ((clientId: string) => boolean) | undefined;
+
+/**
+ * Register a live runtime checker for paired clients granted owner access via
+ * the local control panel (hot-reloaded without restarting the server).
+ */
+export function setDynamicOwnerClientChecker(
+  checker: ((clientId: string) => boolean) | undefined,
+): void {
+  dynamicOwnerClientChecker = checker;
+}
+
+/** True when `clientId` is one of the configured or dynamically granted owners. */
 export function isOwnerClientId(clientId: string | null | undefined): boolean {
   if (!clientId) return false;
-  return OWNER_CLIENT_IDS.includes(clientId.toLowerCase());
+  const normalized = clientId.toLowerCase();
+  if (OWNER_CLIENT_IDS.includes(normalized)) return true;
+  return Boolean(OWNER_USER_ID && dynamicOwnerClientChecker?.(normalized));
 }
 
 export const ALL_PAIRED_CLIENTS_FULL_ACCESS = envBoolean("ALL_PAIRED_CLIENTS_FULL_ACCESS", false);

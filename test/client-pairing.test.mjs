@@ -379,3 +379,36 @@ test("guide rejects invalid input and skips on empty answer", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("ClientRegistry setOwner persists multi-account owner flags across reloads", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "client-owner-"));
+  try {
+    const reg = new ClientRegistry(dir);
+    const a = reg.create("muse-1");
+    const b = reg.create("muse-2", { owner: true });
+    assert.equal(reg.isOwner(a.client.id), false);
+    assert.equal(reg.isOwner(b.client.id), true);
+
+    const granted = reg.setOwner(a.client.id, true);
+    assert.equal(granted?.owner, true);
+    assert.equal(reg.isOwner(a.client.id), true);
+    assert.equal(reg.isOwner(b.client.id), true);
+
+    const reloaded = new ClientRegistry(dir);
+    assert.equal(reloaded.isOwner(a.client.id), true);
+    assert.equal(reloaded.isOwner(b.client.id), true);
+
+    const revoked = reloaded.setOwner(a.client.id, false);
+    assert.equal(revoked?.owner, undefined);
+    assert.equal(reloaded.isOwner(a.client.id), false);
+    assert.equal(reloaded.isOwner(b.client.id), true);
+
+    reloaded.recordClientInfo(b.client.id, "Muse", "1.2.0");
+    const reloaded2 = new ClientRegistry(dir);
+    const listed = reloaded2.list().find((c) => c.id === b.client.id);
+    assert.equal(listed?.clientName, "Muse");
+    assert.equal(listed?.clientVersion, "1.2.0");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

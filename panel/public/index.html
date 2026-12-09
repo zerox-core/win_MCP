@@ -67,8 +67,16 @@
 
                 <div class="form-grid-2">
                   <div class="field">
-                    <label for="inp-label">客户端备注名（写入请求头）</label>
-                    <input id="inp-label" type="text" value="cloud-agent-01" maxlength="64" />
+                    <label for="inp-label">客户端备注名（建议格式：平台-账号-序号）</label>
+                    <input id="inp-label" type="text" value="cloud-agent-01" placeholder="如 muse-luvi-01" maxlength="64" />
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+                      <button type="button" class="btn-sm" data-label-preset="muse" style="height:22px;padding:0 8px;font-size:11px;">+ muse</button>
+                      <button type="button" class="btn-sm" data-label-preset="doubao" style="height:22px;padding:0 8px;font-size:11px;">+ doubao</button>
+                      <button type="button" class="btn-sm" data-label-preset="aily" style="height:22px;padding:0 8px;font-size:11px;">+ aily</button>
+                      <button type="button" class="btn-sm" data-label-preset="cursor" style="height:22px;padding:0 8px;font-size:11px;">+ cursor</button>
+                      <button type="button" class="btn-sm" data-label-preset="claude" style="height:22px;padding:0 8px;font-size:11px;">+ claude</button>
+                      <button type="button" class="btn-sm" data-label-preset="codex" style="height:22px;padding:0 8px;font-size:11px;">+ codex</button>
+                    </div>
                   </div>
                   <div class="field">
                     <label for="inp-host">网关域名（同步 .env PUBLIC_HOST / NGROK）</label>
@@ -79,6 +87,11 @@
                 <div class="chip-row" id="var-chips"></div>
                 <pre class="code-box" id="code-box"></pre>
                 <div class="manual-panel" id="manual-panel" hidden></div>
+
+                <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--sec);margin:8px 0 4px;cursor:pointer;">
+                  <input id="chk-grant-owner" type="checkbox" checked />
+                  <span><strong>授予机主（Owner）权限</strong>（默认勾选：支持多账户同时控制本机与浏览器插件，免重启即时生效，身份请求头自动填 <code>owner</code>）</span>
+                </label>
 
                 <div class="action-bar">
                   <div style="display:flex;gap:8px;flex-wrap:wrap;">

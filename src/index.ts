@@ -32,6 +32,7 @@ import {
   GIT_COMMAND_POLICY,
   OWNER_CLIENT_IDS,
   OWNER_COMMAND_POLICY,
+  setDynamicOwnerClientChecker,
   HOST,
   MCP_ENDPOINT,
   PUBLIC_HOST,
@@ -412,6 +413,7 @@ setClientKeyVerifier(
   (candidate) => clientRegistry.matchClientId(candidate),
   () => clientRegistry.count() > 0,
 );
+setDynamicOwnerClientChecker((clientId) => clientRegistry.isOwner(clientId));
 
 const mcpProtocol = process.env.MCP_PROTOCOL?.trim() || "http";
 const portIsHttps = process.env.MCP_PROTOCOL?.trim() === "https";
@@ -465,6 +467,19 @@ app.all(MCP_ENDPOINT, toolAuthorizationMiddleware);
 
 app.all(MCP_ENDPOINT, async (req: Request, res: Response) => {
   const context = extractRequestContext(req);
+  if (context.clientId && req.method === "POST" && req.body && typeof req.body === "object") {
+    const rpc = req.body as {
+      method?: unknown;
+      params?: { clientInfo?: { name?: unknown; version?: unknown } };
+    };
+    if (rpc.method === "initialize" && typeof rpc.params?.clientInfo?.name === "string") {
+      clientRegistry.recordClientInfo(
+        context.clientId,
+        rpc.params.clientInfo.name,
+        typeof rpc.params.clientInfo.version === "string" ? rpc.params.clientInfo.version : undefined,
+      );
+    }
+  }
 
   try {
     const protocol = req.protocol;

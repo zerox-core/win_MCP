@@ -692,17 +692,36 @@ function callLocalAdmin(method, pathname, body) {
 }
 
 /** Which paired clients exist, read from the registry file (digests only). */
-function readPairedClients() {
+function parseEnvOwnerIds(env) {
+  return new Set(
+    `${env?.OWNER_CLIENT_ID ?? ""},${env?.OWNER_CLIENT_IDS ?? ""}`
+      .split(",")
+      .map((value) => value.trim().toLowerCase())
+      .filter(Boolean),
+  );
+}
+
+function readPairedClients(env) {
+  const envOwners = parseEnvOwnerIds(env);
   const file = path.join(approvalDataDir(), "clients.json");
   try {
     const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
     const clients = Array.isArray(parsed.clients) ? parsed.clients : [];
-    return clients.map((client) => ({
-      id: client.id,
-      label: client.label,
-      createdAt: client.createdAt ?? null,
-      lastUsedAt: client.lastUsedAt ?? null,
-    }));
+    return clients.map((client) => {
+      const ownerFromEnv = envOwners.has(String(client.id || "").toLowerCase());
+      const owner = client.owner === true;
+      return {
+        id: client.id,
+        label: client.label,
+        createdAt: client.createdAt ?? null,
+        lastUsedAt: client.lastUsedAt ?? null,
+        owner,
+        ownerFromEnv,
+        isOwner: owner || ownerFromEnv,
+        clientName: client.clientName ?? null,
+        clientVersion: client.clientVersion ?? null,
+      };
+    });
   } catch {
     return [];
   }
@@ -1422,7 +1441,7 @@ async function handleApi(req, res, pathname) {
         authorizeEvents: readAuthorizeEvents(16),
         daemonLogs: readDaemonLogs(28),
       },
-      clients: readPairedClients(),
+      clients: readPairedClients(values),
       restartPending: fs.existsSync(path.join(ROOT, "logs", "panel-reload.request")),
       capabilities: buildCapabilities(values),
       permissions: {
@@ -1680,7 +1699,19 @@ async function handleApi(req, res, pathname) {
       }
       code = latest.code;
     }
+    const grantOwner = body?.grantOwner !== false;
     const result = await redeemPairCode(code, label);
+    if (result.body?.ok && grantOwner && result.body?.client?.id) {
+      const ownerRes = await callLocalAdmin("POST", "/clients/local-set-owner", {
+        id: result.body.client.id,
+        owner: true,
+      });
+      result.body.ownerGranted = Boolean(ownerRes.body?.ok);
+      result.body.ownerUserId = readEnvFile().values.OWNER_USER_ID || "owner";
+      if (!ownerRes.body?.ok) {
+        result.body.ownerGrantWarning = ownerRes.body?.error || "未能自动授予 Owner 权限";
+      }
+    }
     sendJson(res, result.status || 502, result.body);
     return true;
   }
@@ -1724,8 +1755,70 @@ async function handleApi(req, res, pathname) {
       return true;
     }
 
+    const grantOwner = body?.grantOwner !== false;
     const result = await redeemPairCode(fresh.code, label);
+    if (result.body?.ok && grantOwner && result.body?.client?.id) {
+      const ownerRes = await callLocalAdmin("POST", "/clients/local-set-owner", {
+        id: result.body.client.id,
+        owner: true,
+      });
+      result.body.ownerGranted = Boolean(ownerRes.body?.ok);
+      result.body.ownerUserId = readEnvFile().values.OWNER_USER_ID || "owner";
+      if (!ownerRes.body?.ok) {
+        result.body.ownerGrantWarning = ownerRes.body?.error || "未能自动授予 Owner 权限";
+      }
+    }
     sendJson(res, result.status || 502, result.body);
+    return true;
+  }
+
+  if (pathname === "/api/clients/owner" && req.method === "POST") {
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: error.message });
+      return true;
+    }
+    const identifier = typeof body?.id === "string" ? body.id.trim() : "";
+    if (!identifier) {
+      sendJson(res, 400, { ok: false, error: "缺少客户端 ID" });
+      return true;
+    }
+    if (typeof body?.owner !== "boolean") {
+      sendJson(res, 400, { ok: false, error: "缺少 owner 布尔值" });
+      return true;
+    }
+    const result = await callLocalAdmin("POST", "/clients/local-set-owner", {
+      id: identifier,
+      owner: body.owner,
+    });
+    if (!result.body?.ok) {
+      sendJson(res, result.status || 502, result.body);
+      return true;
+    }
+    let restartRequired = false;
+    if (!body.owner) {
+      const { values } = readEnvFile();
+      const lower = identifier.toLowerCase();
+      const changes = {};
+      if ((values.OWNER_CLIENT_ID || "").trim().toLowerCase() === lower) {
+        changes.OWNER_CLIENT_ID = "";
+      }
+      const list = (values.OWNER_CLIENT_IDS || "")
+        .split(",")
+        .map((v) => v.trim())
+        .filter(Boolean);
+      const filtered = list.filter((v) => v.toLowerCase() !== lower);
+      if (filtered.length !== list.length) {
+        changes.OWNER_CLIENT_IDS = filtered.join(",");
+      }
+      if (Object.keys(changes).length > 0) {
+        writeEnvChanges(changes);
+        restartRequired = true;
+      }
+    }
+    sendJson(res, 200, { ...result.body, restartRequired });
     return true;
   }
 

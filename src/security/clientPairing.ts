@@ -241,6 +241,12 @@ export interface PairedClient {
   keyHash: string;
   createdAt: string;
   lastUsedAt?: string;
+  /** True when granted owner access via the local control panel (hot-reloaded). */
+  owner?: boolean;
+  /** Last MCP initialize clientInfo.name reported by this client. */
+  clientName?: string;
+  /** Last MCP initialize clientInfo.version reported by this client. */
+  clientVersion?: string;
 }
 
 interface ClientRegistryFile {
@@ -259,6 +265,9 @@ export interface PairedClientSummary {
   label: string;
   createdAt: string;
   lastUsedAt?: string;
+  owner?: boolean;
+  clientName?: string;
+  clientVersion?: string;
 }
 
 const DEFAULT_LAST_USED_THROTTLE_MS = 60_000;
@@ -332,7 +341,7 @@ export class ClientRegistry {
   }
 
   /** Mint a new client and return its plaintext key (the only time it exists). */
-  create(label?: string): { client: PairedClientSummary; clientKey: string } {
+  create(label?: string, options?: { owner?: boolean }): { client: PairedClientSummary; clientKey: string } {
     const clientKey = randomBytes(32).toString("hex");
     const cleanLabel = (label ?? "").trim().slice(0, 64);
     const client: PairedClient = {
@@ -340,6 +349,7 @@ export class ClientRegistry {
       label: cleanLabel || `client-${this.clients.length + 1}`,
       keyHash: hashKey(clientKey),
       createdAt: new Date(this.now()).toISOString(),
+      ...(options?.owner ? { owner: true } : {}),
     };
     this.clients.push(client);
     this.persist();
@@ -408,6 +418,53 @@ export class ClientRegistry {
     return count;
   }
 
+  /** Grant or revoke dynamic owner status for a paired client (persisted immediately). */
+  setOwner(identifier: string, owner: boolean): PairedClientSummary | undefined {
+    const needle = identifier.trim();
+    if (!needle) return undefined;
+    const client = this.clients.find(
+      (entry) => entry.id === needle || entry.label === needle,
+    );
+    if (!client) return undefined;
+    if (owner) {
+      client.owner = true;
+    } else {
+      delete client.owner;
+    }
+    this.persist();
+    return this.summarize(client);
+  }
+
+  /** True when `clientId` has been granted dynamic owner status in this registry. */
+  isOwner(clientId: string | null | undefined): boolean {
+    if (!clientId) return false;
+    const needle = clientId.trim().toLowerCase();
+    return this.clients.some((client) => client.id.toLowerCase() === needle && client.owner === true);
+  }
+
+  /** Record MCP initialize clientInfo (persisted only when name/version changes). */
+  recordClientInfo(clientId: string, name?: string, version?: string): void {
+    const cleanName = (name ?? "").trim().replace(/[\r\n\t]+/g, " ").slice(0, 64);
+    if (!cleanName) return;
+    const cleanVersion = (version ?? "").trim().replace(/[\r\n\t]+/g, " ").slice(0, 32);
+    const needle = clientId.trim().toLowerCase();
+    const client = this.clients.find((entry) => entry.id.toLowerCase() === needle);
+    if (!client) return;
+    const nextVersion = cleanVersion || undefined;
+    if (client.clientName === cleanName && client.clientVersion === nextVersion) return;
+    client.clientName = cleanName;
+    if (nextVersion) {
+      client.clientVersion = nextVersion;
+    } else {
+      delete client.clientVersion;
+    }
+    try {
+      this.persist();
+    } catch {
+      // Metadata bookkeeping must never fail an initialize handshake.
+    }
+  }
+
   count(): number {
     return this.clients.length;
   }
@@ -418,6 +475,9 @@ export class ClientRegistry {
       label: client.label,
       createdAt: client.createdAt,
       ...(client.lastUsedAt ? { lastUsedAt: client.lastUsedAt } : {}),
+      ...(client.owner ? { owner: true } : {}),
+      ...(client.clientName ? { clientName: client.clientName } : {}),
+      ...(client.clientVersion ? { clientVersion: client.clientVersion } : {}),
     };
   }
 }
