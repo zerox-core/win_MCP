@@ -1,0 +1,13 @@
+# Default code owner for all changes
+* @zerox-core
+
+# Security-sensitive paths (always require manual owner review)
+/src/security/ @zerox-core
+/src/tools/ @zerox-core
+/oauth-prod/ @zerox-core
+/broker/ @zerox-core
+/panel/ @zerox-core
+/scripts/ @zerox-core
+/.github/ @zerox-core
+/package.json @zerox-core
+/package-lock.json @zerox-core
