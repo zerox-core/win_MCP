@@ -157,7 +157,7 @@
                     <li><strong>先确认设备 PIN。</strong> 下方显示「已设置」就沿用原 PIN，新增账号不用更换；若「未设置」，先保存一个，否则 Gemini OAuth 授权服务无法启动。</li>
                     <li><strong>Gemini 先只填网址。</strong> 打开「关联的应用 → 自定义」，填下方的 OAuth MCP 地址。展开「其他设置」，客户端 ID 和密钥先留空，点「复制重定向 URI」。保持弹窗打开，先别点「下一步」。</li>
                     <li><strong>回工作台登记。</strong> 粘贴回调 URI，点「生成 ID」和「复制 ID」，保留这串 ID，再点「添加 / 更新账号」。每个新增账号使用自己的 ID 和回调。</li>
-                    <li><strong>保存后先重启，再回 Gemini。</strong> 在工作台点「重启通道」并确认，等待 OAuth 授权和桥接恢复在线。回到同一个 Gemini 弹窗，填入刚登记的客户端 ID，<strong>客户端密钥始终留空</strong>，再点「下一步」。</li>
+                    <li><strong>保存后热更新即时生效，直接回 Gemini。</strong> 无需重启通道，回到同一个 Gemini 弹窗，填入刚登记的客户端 ID（UUID，不是网址），<strong>客户端密钥始终留空</strong>，再点「下一步」。</li>
                     <li><strong>在 WinMCP 授权页输入设备 PIN。</strong> 批准并返回 Gemini 后，调用 WinMCP 的 <code>ping</code>，返回 <code>pong</code> 即连通。</li>
                   </ol>
                   <p class="card-note">每台 WinMCP 部署只有一个 OAuth PIN，所有 Gemini 账号共用。保存新 PIN 会替换旧 PIN，重启后新授权使用新 PIN，已关联账号不会因此自动解绑。PIN 只输在 WinMCP 授权页，不是客户端密钥，也不要贴到聊天里。</p>

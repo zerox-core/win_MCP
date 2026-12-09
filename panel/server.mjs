@@ -1533,7 +1533,7 @@ async function handleApi(req, res, pathname) {
     try {
       fs.accessSync(AS_ENV_FILE, fs.constants.R_OK);
       writeEnvChanges({ AS_OWNER_PIN: body.pin }, AS_ENV_FILE);
-      sendJson(res, 200, { ok: true, restartRequired: true });
+      sendJson(res, 200, { ok: true, restartRequired: false });
     } catch {
       sendJson(res, 500, { ok: false, error: "无法保存 OAuth PIN，请检查授权服务配置文件" });
     }
@@ -1597,8 +1597,8 @@ async function handleApi(req, res, pathname) {
     }
     sendJson(res, 200, {
       ok: true,
-      restartRequired: true,
-      note: "已写入两个 OAuth 环境文件。重启授权服务与桥接后生效。",
+      restartRequired: false,
+      note: "已写入两个 OAuth 环境文件，授权服务与桥接自动热更新生效，无需重启。",
       gemini: readGeminiAccounts(),
     });
     return true;
@@ -1665,10 +1665,32 @@ async function handleApi(req, res, pathname) {
     }
     sendJson(res, 200, {
       ok: true,
-      restartRequired: true,
-      note: "已删除。重启授权服务与桥接后生效。",
+      restartRequired: false,
+      note: "已删除并自动热更新生效，无需重启。",
       gemini: readGeminiAccounts(),
     });
+    return true;
+  }
+
+  if (pathname === "/api/clients/mint" && req.method === "POST") {
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: error.message });
+      return true;
+    }
+    const label = typeof body?.label === "string" ? body.label.trim().slice(0, 64) : "";
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(label)) {
+      sendJson(res, 400, { ok: false, error: "标签只能包含字母、数字、点、下划线或连字符（1–64 位）" });
+      return true;
+    }
+    const grantOwner = body?.grantOwner !== false;
+    const result = await callLocalAdmin("POST", "/clients/local-mint", { label, owner: grantOwner });
+    if (result.body?.ok) {
+      result.body.ownerUserId = readEnvFile().values.OWNER_USER_ID || "owner";
+    }
+    sendJson(res, result.status || 502, result.body);
     return true;
   }
 

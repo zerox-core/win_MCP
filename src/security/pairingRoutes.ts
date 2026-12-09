@@ -184,6 +184,43 @@ export function registerPairingRoutes(options: PairingRoutesOptions): void {
     res.json({ ok: true, revoked });
   });
 
+  /**
+   * Local-only one-click mint for the control panel.
+   *
+   * Eliminates the need to ask an already-connected AI for a pairing code or
+   * restart the server just to add a new local/cloud client. Protected by the
+   * exact same loopback + shared local admin secret gate as local-revoke.
+   */
+  app.post("/clients/local-mint", (req: Request, res: Response) => {
+    if (!requireLocalAdmin(req, res)) return;
+    const body = bodyOf(req);
+    const rawLabel = body.label;
+    const label = typeof rawLabel === "string" ? rawLabel.trim().slice(0, 64) : undefined;
+    const grantOwner = body.owner !== false;
+    const created = clients.create(label, { owner: grantOwner });
+    const ownerFromEnv = OWNER_CLIENT_IDS.includes(created.client.id.toLowerCase());
+    const effectiveOwner = isOwnerClientId(created.client.id);
+    logger.info("client_minted_via_panel", {
+      clientId: created.client.id,
+      label: created.client.label,
+      owner: grantOwner,
+    });
+    res.json({
+      ok: true,
+      clientKey: created.clientKey,
+      client: {
+        ...created.client,
+        isOwner: effectiveOwner,
+        ownerFromEnv,
+      },
+      ownerGranted: effectiveOwner,
+      tokenType: "Bearer",
+      usage: "Authorization: Bearer <clientKey>",
+      mcpEndpoint: `${publicBaseUrl()}/mcp`,
+      note: "Store this key in the client. It does not change across restarts.",
+    });
+  });
+
   /** Local-only owner toggle so the panel can grant/revoke owner access without restarting. */
   app.post("/clients/local-set-owner", (req: Request, res: Response) => {
     if (!requireLocalAdmin(req, res)) return;

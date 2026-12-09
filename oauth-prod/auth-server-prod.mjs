@@ -258,6 +258,9 @@ export function loadSettings(env = process.env) {
     throw new Error("AS_PORT must be a valid port number (0 = ephemeral)");
   }
   const dataDir = get("AS_DATA_DIR", path.join(process.cwd(), "data"));
+  const envFile =
+    get("AS_ENV_FILE", "") ||
+    (env === process.env ? path.join(process.cwd(), ".env.oauth-as-prod") : "");
 
   return {
     port,
@@ -270,7 +273,29 @@ export function loadSettings(env = process.env) {
     introspectionClientId,
     introspectionClientSecret,
     dataDir,
+    envFile: envFile || null,
   };
+}
+
+function parseSimpleEnvFile(filePath) {
+  const raw = fs.readFileSync(filePath, "utf8");
+  const out = {};
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    let val = trimmed.slice(eq + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    out[key] = val;
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -298,7 +323,48 @@ export function createServer(settings) {
       public_client: true,
     };
   }
-  saveJsonAtomic(clientsFile, clients);
+  function writeClientsSnapshot() {
+    const snapshot = {};
+    for (const [clientId, redirectUris] of settings.geminiClients) {
+      snapshot[clientId] = {
+        client_id: clientId,
+        redirect_uris: [...redirectUris],
+        redirect_uri: redirectUris[0],
+        public_client: true,
+      };
+    }
+    saveJsonAtomic(clientsFile, snapshot);
+  }
+  writeClientsSnapshot();
+
+  // Hot-reload Gemini client registrations and owner PIN whenever the panel
+  // updates .env.oauth-as-prod, so adding/removing accounts needs zero restart.
+  let lastEnvMtimeMs = 0;
+  try {
+    if (settings.envFile && fs.existsSync(settings.envFile)) {
+      lastEnvMtimeMs = fs.statSync(settings.envFile).mtimeMs;
+    }
+  } catch {
+    // Ignore initial stat failures; keep startup settings.
+  }
+
+  function refreshHotConfig() {
+    if (!settings.envFile) return;
+    try {
+      const stat = fs.statSync(settings.envFile);
+      if (stat.mtimeMs === lastEnvMtimeMs) return;
+      const parsed = parseSimpleEnvFile(settings.envFile);
+      const nextClients = parseGeminiClients(parsed);
+      settings.geminiClients = nextClients;
+      if (typeof parsed.AS_OWNER_PIN === "string" && parsed.AS_OWNER_PIN.trim().length >= 8) {
+        settings.ownerPin = parsed.AS_OWNER_PIN.trim();
+      }
+      lastEnvMtimeMs = stat.mtimeMs;
+      writeClientsSnapshot();
+    } catch {
+      // Fail safe: keep previous valid in-memory config if file is mid-write.
+    }
+  }
 
   let codes = loadJson(codesFile, {}); // codeHash -> record
   let tokens = loadJson(tokensFile, { access: {}, refresh: {} }); // jti -> rec, hash -> rec
@@ -508,6 +574,7 @@ export function createServer(settings) {
 
   /** Registered redirect URIs for a client id, or null when the client is unknown. */
   function registeredRedirectUris(clientId) {
+    refreshHotConfig();
     const list = settings.geminiClients.get(clientId);
     return list ? list : null;
   }
@@ -600,6 +667,7 @@ export function createServer(settings) {
       auditAuthorize("denied", p.redirectUri);
       return redirectWithError(res, p.redirectUri, "access_denied", "owner denied the request", p.state);
     }
+    refreshHotConfig();
     const pin = f.get("pin") ?? "";
     if (!safeEqual(pin, settings.ownerPin)) {
       pinFailed(ip);

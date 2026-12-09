@@ -26,6 +26,7 @@
  * over loopback only (see README.md).
  */
 
+import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -285,6 +286,9 @@ export function loadSettings(env = process.env) {
   }
   // Opt-out switch for the elicitation claim below.
   const declareElicitation = get("BRIDGE_DECLARE_ELICITATION", "1") !== "0";
+  const envFile =
+    get("BRIDGE_ENV_FILE", "") ||
+    (env === process.env ? path.join(process.cwd(), ".env.oauth-bridge-prod") : "");
 
   return {
     resource,
@@ -299,7 +303,51 @@ export function loadSettings(env = process.env) {
     allowedSubject,
     upstreamUser,
     declareElicitation,
+    envFile: envFile || null,
+    _envMtimeMs: 0,
   };
+}
+
+function parseBridgeEnvFile(filePath) {
+  const raw = fs.readFileSync(filePath, "utf8");
+  const out = {};
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    let val = trimmed.slice(eq + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    out[key] = val;
+  }
+  return out;
+}
+
+function refreshHotBridgeClients(settings) {
+  if (!settings?.envFile) return;
+  try {
+    const stat = fs.statSync(settings.envFile);
+    if (stat.mtimeMs === settings._envMtimeMs) return;
+    const parsed = parseBridgeEnvFile(settings.envFile);
+    const rawList = parsed.BRIDGE_GEMINI_CLIENT_IDS ?? "";
+    if (/[\x00-\x1f\x7f]/.test(rawList)) return;
+    const next = new Set(rawList.split(",").map((id) => id.trim()).filter(Boolean));
+    if (parsed.BRIDGE_GEMINI_CLIENT_ID && parsed.BRIDGE_GEMINI_CLIENT_ID.trim()) {
+      next.add(parsed.BRIDGE_GEMINI_CLIENT_ID.trim());
+    }
+    if (next.size > 0) {
+      settings.geminiClientIds = next;
+      settings._envMtimeMs = stat.mtimeMs;
+    }
+  } catch {
+    // Fail safe: keep previous valid client IDs if file is mid-write.
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -342,6 +390,7 @@ async function introspect(settings, token) {
  * 403 (valid token, missing scope).
  */
 function checkToken(claims, settings, nowSeconds) {
+  refreshHotBridgeClients(settings);
   const now = nowSeconds ?? Math.floor(Date.now() / 1000);
   const audOk =
     claims?.aud === settings.resource.href ||

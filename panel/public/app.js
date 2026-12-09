@@ -723,7 +723,7 @@ function renderGeminiAccounts(data) {
         </div>
       </div>
       <div class="wiz-foot">
-        <span class="card-meta">保存后需重启授权服务与桥接才会生效。</span>
+        <span class="card-meta">保存后授权服务与桥接自动热更新生效，无需重启通道。</span>
         <button type="button" class="btn-primary" id="gem-add" style="height:32px;font-size:12px;">添加 / 更新账号</button>
       </div>
     </div>`;
@@ -758,7 +758,7 @@ async function addGeminiAccount() {
     const result = await res.json();
     if (!result.ok) { toast(result.error || "保存失败"); return; }
     ui.geminiDraft = null;
-    toast("已写入，重启通道后生效");
+    toast("已保存并热更新生效，无需重启");
     await refresh(true);
   } catch (e) {
     toast(`保存失败：${e.message}`);
@@ -780,7 +780,7 @@ function requestRemoveGemini(clientId) {
         });
         const result = await res.json();
         if (!result.ok) { toast(result.error || "移除失败"); return; }
-        toast("已移除，重启通道后生效");
+        toast("已移除并热更新生效，无需重启");
         await refresh(true);
       } catch (e) {
         toast(`移除失败：${e.message}`);
@@ -1273,7 +1273,7 @@ async function handleMint() {
   btn.disabled = true;
   btn.textContent = "签发中…";
   try {
-    const res = await fetch("/api/pair/redeem", {
+    const res = await fetch("/api/clients/mint", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ label, grantOwner: ui.grantOwner }),
@@ -1285,7 +1285,7 @@ async function handleMint() {
       el("provision-result").hidden = true;
       renderPrompt();
       renderWizard();
-      toast(result.ownerGranted ? "独立密钥已注入并授予 Owner 权限（免重启生效）" : "独立密钥已注入，请立即复制（仅显示这一次）");
+      toast(result.ownerGranted ? "独立密钥已直签并授予 Owner 权限（免重启生效）" : "独立密钥已直签，请立即复制（仅显示这一次）");
       await refresh();
     } else {
       renderProvisionNeedsAuth();
@@ -1738,7 +1738,7 @@ el("gem-pin-form").addEventListener("submit", async (event) => {
     const result = await response.json();
     if (!result.ok) { toast(result.error || "保存失败"); return; }
     input.value = "";
-    toast("OAuth PIN 已保存，重启通道后生效");
+    toast("OAuth PIN 已保存并热更新生效");
     await refresh();
   } catch {
     toast("保存 OAuth PIN 失败");
