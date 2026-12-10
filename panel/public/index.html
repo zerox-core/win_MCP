@@ -50,14 +50,17 @@
             <div class="main-left">
               <div class="card">
                 <div class="card-head">
-                  <h2 class="card-title">客户端接入</h2>
-                  <span class="card-meta">选你客户端实际的能力，内容会跟着变</span>
+                  <div class="card-title-group">
+                    <h2 class="card-title">其他客户端接入</h2>
+                    <span class="pill-tag ok">密钥直签 · 免重启</span>
+                  </div>
+                  <span class="card-meta">Gemini 请直接使用右侧专属卡片</span>
                 </div>
 
                 <div class="mode-picker" id="mode-picker">
                   <button type="button" class="mode-card active" data-mode="connector">
                     <strong>自动连接器</strong>
-                    <span>客户端自己会说 MCP：Gemini 网页、Aily、豆包、Claude Desktop、Cursor、Cline</span>
+                    <span>Muse、Aily、豆包、Claude Desktop、Cursor、Cline（支持 Bearer 密钥）</span>
                   </button>
                   <button type="button" class="mode-card" data-mode="manual">
                     <strong>手动协议</strong>
@@ -69,13 +72,13 @@
                   <div class="field">
                     <label for="inp-label">客户端备注名（建议格式：平台-账号-序号）</label>
                     <input id="inp-label" type="text" value="cloud-agent-01" placeholder="如 muse-luvi-01" maxlength="64" />
-                    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
-                      <button type="button" class="btn-sm" data-label-preset="muse" style="height:22px;padding:0 8px;font-size:11px;">+ muse</button>
-                      <button type="button" class="btn-sm" data-label-preset="doubao" style="height:22px;padding:0 8px;font-size:11px;">+ doubao</button>
-                      <button type="button" class="btn-sm" data-label-preset="aily" style="height:22px;padding:0 8px;font-size:11px;">+ aily</button>
-                      <button type="button" class="btn-sm" data-label-preset="cursor" style="height:22px;padding:0 8px;font-size:11px;">+ cursor</button>
-                      <button type="button" class="btn-sm" data-label-preset="claude" style="height:22px;padding:0 8px;font-size:11px;">+ claude</button>
-                      <button type="button" class="btn-sm" data-label-preset="codex" style="height:22px;padding:0 8px;font-size:11px;">+ codex</button>
+                    <div class="preset-row">
+                      <button type="button" class="btn-sm preset-chip" data-label-preset="muse">+ muse</button>
+                      <button type="button" class="btn-sm preset-chip" data-label-preset="doubao">+ doubao</button>
+                      <button type="button" class="btn-sm preset-chip" data-label-preset="aily">+ aily</button>
+                      <button type="button" class="btn-sm preset-chip" data-label-preset="cursor">+ cursor</button>
+                      <button type="button" class="btn-sm preset-chip" data-label-preset="claude">+ claude</button>
+                      <button type="button" class="btn-sm preset-chip" data-label-preset="codex">+ codex</button>
                     </div>
                   </div>
                   <div class="field">
@@ -88,9 +91,9 @@
                 <pre class="code-box" id="code-box"></pre>
                 <div class="manual-panel" id="manual-panel" hidden></div>
 
-                <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--sec);margin:8px 0 4px;cursor:pointer;">
+                <label class="owner-check-row">
                   <input id="chk-grant-owner" type="checkbox" checked />
-                  <span><strong>授予机主（Owner）权限</strong>（默认勾选：支持多账户同时控制本机与浏览器插件，免重启即时生效，身份请求头自动填 <code>owner</code>）</span>
+                  <span><strong>授予机主（Owner）权限</strong>（默认勾选：多账户同时控制本机与浏览器插件，免重启即时生效，身份请求头自动填 <code>owner</code>）</span>
                 </label>
 
                 <div class="action-bar">
@@ -122,12 +125,36 @@
             </div>
 
             <div class="right-stack">
-              <div class="card">
+              <div class="card card-featured-gemini" id="gemini-card">
                 <div class="card-head">
-                  <h2 class="card-title">当前安全水位</h2>
-                  <span class="card-meta">源自 .env 实时推导</span>
+                  <div class="card-title-group">
+                    <h2 class="card-title">Gemini 网页版接入</h2>
+                    <span class="gem-badge">✦ OAuth 多账号 · 热更新免重启</span>
+                  </div>
+                  <span class="card-meta" id="gem-count">0 个账号</span>
                 </div>
-                <div class="kv-grid" id="kv-grid"></div>
+                <p class="card-note">
+                  Gemini 专用通道（无需左侧密钥签发）。每个 Google 账号在 Gemini 建连接器都有独立回调 URI，在此登记后立即热生效，直接回弹窗点下一步即可。
+                </p>
+                <details class="path-box">
+                  <summary>Gemini 接入引导（首次或新增账号）</summary>
+                  <ol>
+                    <li><strong>先确认设备 PIN。</strong> 下方显示「已设置」就沿用原 PIN，新增账号不用更换；若「未设置」，先保存一个。</li>
+                    <li><strong>Gemini 先只填网址。</strong> 打开「关联的应用 → 自定义」，填下方的 OAuth MCP 地址。展开「其他设置」，客户端 ID 和密钥先留空，点「复制重定向 URI」。保持弹窗打开，先别点「下一步」。</li>
+                    <li><strong>回工作台登记。</strong> 粘贴回调 URI，点「生成 ID」和「复制 ID」，保留这串 ID，再点「添加 / 更新账号」。每个新增账号使用自己的 ID 和回调。</li>
+                    <li><strong>保存后热更新即时生效，直接回 Gemini。</strong> 无需重启通道，回到同一个 Gemini 弹窗，填入刚登记的客户端 ID（UUID，不是网址），<strong>客户端密钥始终留空</strong>，再点「下一步」。</li>
+                    <li><strong>在 WinMCP 授权页输入设备 PIN。</strong> 批准并返回 Gemini 后，调用 WinMCP 的 <code>ping</code>，返回 <code>pong</code> 即连通。</li>
+                  </ol>
+                  <p class="card-note">每台 WinMCP 部署只有一个 OAuth PIN，所有 Gemini 账号共用。保存新 PIN 会立即热更新替换旧 PIN，已关联账号不会因此解绑。PIN 只输在 WinMCP 授权页，不是客户端密钥，也不要贴到聊天里。</p>
+                </details>
+                <div id="gem-accounts"></div>
+                <form id="gem-pin-form" class="gem-form">
+                  <div class="field">
+                    <label for="gem-pin">Gemini OAuth PIN <span id="gem-pin-status" class="card-meta"></span></label>
+                    <input id="gem-pin" type="password" autocomplete="new-password" required minlength="8" maxlength="128" pattern="[A-Za-z0-9_\-]{8,128}" placeholder="8–128 位字母、数字、下划线或连字符" />
+                  </div>
+                  <div class="wiz-foot"><button class="btn-sm" type="submit">保存 OAuth PIN</button></div>
+                </form>
               </div>
 
               <div class="card">
@@ -143,33 +170,12 @@
                 </div>
               </div>
 
-              <div class="card" id="gemini-card">
+              <div class="card">
                 <div class="card-head">
-                  <h2 class="card-title">Gemini 账号（OAuth 多账号）</h2>
-                  <span class="card-meta" id="gem-count">0 个账号</span>
+                  <h2 class="card-title">当前安全水位</h2>
+                  <span class="card-meta">源自 .env 实时推导</span>
                 </div>
-                <p class="card-note">
-                  每个 Google 账号在 Gemini 里建连接器都会拿到不同的回调地址。在这里登记一次，两个 OAuth 文件会一起写入，不用手改。
-                </p>
-                <details class="path-box">
-                  <summary>Gemini 接入引导（首次或新增账号）</summary>
-                  <ol>
-                    <li><strong>先确认设备 PIN。</strong> 下方显示「已设置」就沿用原 PIN，新增账号不用更换；若「未设置」，先保存一个，否则 Gemini OAuth 授权服务无法启动。</li>
-                    <li><strong>Gemini 先只填网址。</strong> 打开「关联的应用 → 自定义」，填下方的 OAuth MCP 地址。展开「其他设置」，客户端 ID 和密钥先留空，点「复制重定向 URI」。保持弹窗打开，先别点「下一步」。</li>
-                    <li><strong>回工作台登记。</strong> 粘贴回调 URI，点「生成 ID」和「复制 ID」，保留这串 ID，再点「添加 / 更新账号」。每个新增账号使用自己的 ID 和回调。</li>
-                    <li><strong>保存后热更新即时生效，直接回 Gemini。</strong> 无需重启通道，回到同一个 Gemini 弹窗，填入刚登记的客户端 ID（UUID，不是网址），<strong>客户端密钥始终留空</strong>，再点「下一步」。</li>
-                    <li><strong>在 WinMCP 授权页输入设备 PIN。</strong> 批准并返回 Gemini 后，调用 WinMCP 的 <code>ping</code>，返回 <code>pong</code> 即连通。</li>
-                  </ol>
-                  <p class="card-note">每台 WinMCP 部署只有一个 OAuth PIN，所有 Gemini 账号共用。保存新 PIN 会替换旧 PIN，重启后新授权使用新 PIN，已关联账号不会因此自动解绑。PIN 只输在 WinMCP 授权页，不是客户端密钥，也不要贴到聊天里。</p>
-                </details>
-                <div id="gem-accounts"></div>
-                <form id="gem-pin-form" class="gem-form">
-                  <div class="field">
-                    <label for="gem-pin">Gemini OAuth PIN <span id="gem-pin-status" class="card-meta"></span></label>
-                    <input id="gem-pin" type="password" autocomplete="new-password" required minlength="8" maxlength="128" pattern="[A-Za-z0-9_\-]{8,128}" placeholder="8–128 位字母、数字、下划线或连字符" />
-                  </div>
-                  <div class="wiz-foot"><button class="btn-sm" type="submit">保存 OAuth PIN</button></div>
-                </form>
+                <div class="kv-grid" id="kv-grid"></div>
               </div>
             </div>
           </div>
