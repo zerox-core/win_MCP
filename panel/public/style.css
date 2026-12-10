@@ -1087,7 +1087,7 @@ tbody tr:last-child td { border-bottom: none; }
 }
 
 .prompt-drawer .code-box {
-  max-height: 360px;
+  max-height: none; overflow-y: visible;
 }
 
 .devices-grid {
