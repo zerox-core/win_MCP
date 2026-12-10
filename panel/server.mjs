@@ -46,6 +46,10 @@ const TUNNEL_METRICS_PORT = Number(process.env.PANEL_TUNNEL_METRICS_PORT || 2024
 const OAUTH_DIR = path.join(ROOT, "oauth-prod");
 const AS_ENV_FILE = path.join(OAUTH_DIR, ".env.oauth-as-prod");
 const BRIDGE_ENV_FILE = path.join(OAUTH_DIR, ".env.oauth-bridge-prod");
+const OAUTH_TOKENS_FILE = path.join(OAUTH_DIR, "data", "tokens.json");
+const GEMINI_META_FILE = path.join(OAUTH_DIR, "data", "gemini-meta.json");
+const OAUTH_ACCESS_TTL_S = 900;
+const OAUTH_REFRESH_TTL_S = 30 * 24 * 60 * 60;
 
 // ---------------------------------------------------------------------------
 // Editable schema
@@ -767,9 +771,62 @@ function parseGeminiClientPairs(raw) {
  * as `outOfSync` so the page can offer a one-click repair instead of silently
  * connecting an account that will fail at the first tool call.
  */
+function readGeminiMeta() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(GEMINI_META_FILE, "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeGeminiMeta(meta) {
+  fs.mkdirSync(path.dirname(GEMINI_META_FILE), { recursive: true });
+  const tmp = `${GEMINI_META_FILE}.tmp.${process.pid}.${Date.now()}`;
+  fs.writeFileSync(tmp, JSON.stringify(meta, null, 2) + "\n", "utf8");
+  fs.renameSync(tmp, GEMINI_META_FILE);
+}
+
+function readGeminiTokenStats() {
+  const stats = {};
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(OAUTH_TOKENS_FILE, "utf8"));
+  } catch {
+    return stats;
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  const touch = (clientId, exp, ttl, revoked, isAccess) => {
+    if (!clientId || !Number.isFinite(exp)) return;
+    const entry = (stats[clientId] ??= {
+      authorized: true,
+      activeToken: false,
+      firstSec: Infinity,
+      lastSec: 0,
+      accessCount: 0,
+      refreshCount: 0,
+    });
+    if (isAccess) entry.accessCount += 1;
+    else entry.refreshCount += 1;
+    if (!revoked && exp > nowSec) entry.activeToken = true;
+    const issuedSec = Math.max(0, exp - ttl);
+    if (issuedSec > 0 && issuedSec < entry.firstSec) entry.firstSec = issuedSec;
+    if (issuedSec > entry.lastSec) entry.lastSec = issuedSec;
+  };
+  for (const rec of Object.values(parsed?.access ?? {})) {
+    touch(rec?.client_id, Number(rec?.exp), OAUTH_ACCESS_TTL_S, Boolean(rec?.revoked), true);
+  }
+  for (const rec of Object.values(parsed?.refresh ?? {})) {
+    touch(rec?.client_id, Number(rec?.exp), OAUTH_REFRESH_TTL_S, Boolean(rec?.revoked), false);
+  }
+  return stats;
+}
+
 function readGeminiAccounts() {
   const asValues = readEnvFile(AS_ENV_FILE).values;
   const bridgeValues = readEnvFile(BRIDGE_ENV_FILE).values;
+  const meta = readGeminiMeta();
+  const tokenStats = readGeminiTokenStats();
 
   const pairs = parseGeminiClientPairs(asValues[GEMINI_CLIENT_ID_KEY]);
   // Fold in the legacy single-value pair so an install that never used the list
@@ -796,16 +853,29 @@ function readGeminiAccounts() {
   const legacyBridgeId = (bridgeValues.BRIDGE_GEMINI_CLIENT_ID ?? "").trim();
   if (legacyBridgeId) bridgeIds.add(legacyBridgeId);
 
-  const accounts = pairs.map((pair) => ({
-    clientId: pair.clientId,
-    redirectUri: pair.redirectUri,
-    legacy: Boolean(pair.legacy),
-    inBridge: bridgeIds.has(pair.clientId),
-    // Only the tail of the Google-issued hash is shown: it is enough to tell two
-    // connectors apart, and the full value is not a secret worth printing.
-    redirectHost: safeHost(pair.redirectUri),
-    redirectTail: String(pair.redirectUri).split("/").pop()?.slice(-12) ?? "",
-  }));
+  const accounts = pairs.map((pair) => {
+    const m = meta[pair.clientId] ?? {};
+    const st = tokenStats[pair.clientId] ?? null;
+    const firstAuthAt = st && Number.isFinite(st.firstSec) ? new Date(st.firstSec * 1000).toISOString() : null;
+    const lastActiveAt = st && st.lastSec > 0 ? new Date(st.lastSec * 1000).toISOString() : null;
+    return {
+      clientId: pair.clientId,
+      redirectUri: pair.redirectUri,
+      legacy: Boolean(pair.legacy),
+      inBridge: bridgeIds.has(pair.clientId),
+      // Only the tail of the Google-issued hash is shown: it is enough to tell two
+      // connectors apart, and the full value is not a secret worth printing.
+      redirectHost: safeHost(pair.redirectUri),
+      redirectTail: String(pair.redirectUri).split("/").pop()?.slice(-12) ?? "",
+      label: typeof m.label === "string" ? m.label.trim() : "",
+      createdAt: typeof m.createdAt === "string" && m.createdAt ? m.createdAt : firstAuthAt,
+      authorized: Boolean(st?.authorized),
+      activeToken: Boolean(st?.activeToken),
+      firstAuthAt,
+      lastActiveAt,
+      authCount: st ? (st.accessCount || st.refreshCount || 0) : 0,
+    };
+  });
 
   return {
     accounts,
@@ -1595,10 +1665,68 @@ async function handleApi(req, res, pathname) {
       sendJson(res, 500, { ok: false, error: `写入失败：${error.message}` });
       return true;
     }
+    try {
+      const meta = readGeminiMeta();
+      const prev = meta[account.clientId] ?? {};
+      const nowIso = new Date().toISOString();
+      const nextLabel = typeof body?.label === "string"
+        ? body.label.trim().slice(0, 64)
+        : (typeof prev.label === "string" ? prev.label : "");
+      meta[account.clientId] = {
+        label: nextLabel,
+        createdAt: prev.createdAt || nowIso,
+        updatedAt: nowIso,
+      };
+      writeGeminiMeta(meta);
+    } catch {
+      // Metadata write is best-effort; env registration already succeeded.
+    }
     sendJson(res, 200, {
       ok: true,
       restartRequired: false,
       note: "已写入两个 OAuth 环境文件，授权服务与桥接自动热更新生效，无需重启。",
+      gemini: readGeminiAccounts(),
+    });
+    return true;
+  }
+
+  // Persist an account label / note for a registered Gemini OAuth client_id.
+  if (pathname === "/api/gemini/accounts/note" && req.method === "POST") {
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: error.message });
+      return true;
+    }
+    const clientId = String(body?.clientId ?? "").trim();
+    if (!clientId) {
+      sendJson(res, 400, { ok: false, error: "缺少 clientId" });
+      return true;
+    }
+    const current = readGeminiAccounts();
+    const matched = current.accounts.find((entry) => entry.clientId === clientId);
+    if (!matched) {
+      sendJson(res, 404, { ok: false, error: "没有找到这个 Gemini 账号" });
+      return true;
+    }
+    const label = String(body?.label ?? "").trim().slice(0, 64);
+    try {
+      const meta = readGeminiMeta();
+      const prev = meta[clientId] ?? {};
+      const nowIso = new Date().toISOString();
+      meta[clientId] = {
+        label,
+        createdAt: prev.createdAt || matched.createdAt || nowIso,
+        updatedAt: nowIso,
+      };
+      writeGeminiMeta(meta);
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: `保存备注失败：${error.message}` });
+      return true;
+    }
+    sendJson(res, 200, {
+      ok: true,
       gemini: readGeminiAccounts(),
     });
     return true;
@@ -1662,6 +1790,15 @@ async function handleApi(req, res, pathname) {
     } catch (error) {
       sendJson(res, 500, { ok: false, error: `写入失败：${error.message}` });
       return true;
+    }
+    try {
+      const meta = readGeminiMeta();
+      if (meta[clientId]) {
+        delete meta[clientId];
+        writeGeminiMeta(meta);
+      }
+    } catch {
+      // Best-effort cleanup.
     }
     sendJson(res, 200, {
       ok: true,

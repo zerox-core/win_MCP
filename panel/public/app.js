@@ -78,6 +78,14 @@ function relativeTime(iso) {
   return day < 30 ? `${day} 天前` : new Date(iso).toLocaleDateString();
 }
 
+function formatShortDateTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function openConfirm(title, desc, onConfirm) {
   el("modal-title").textContent = title;
   el("modal-desc").textContent = desc;
@@ -650,7 +658,33 @@ function clientNote(kind, id) {
   catch { return ""; }
 }
 
-function editClientNote(kind, id) {
+async function editClientNote(kind, id) {
+  if (kind === "gemini") {
+    const existing = ui.lastState?.gemini?.accounts?.find((a) => a.clientId === id);
+    const current = (existing?.label || clientNote("gemini", id) || "").trim();
+    const value = window.prompt("账号备注（如 主号 / 小号 / name@gmail.com，保存到本机配置，留空清除）", current);
+    if (value === null) return;
+    const note = value.trim().slice(0, 64);
+    try {
+      const res = await fetch("/api/gemini/accounts/note", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ clientId: id, label: note }),
+      });
+      const result = await res.json();
+      if (!result.ok) { toast(result.error || "保存备注失败"); return; }
+      try {
+        const key = `winmcp:note:gemini:${id}`;
+        if (note) localStorage.setItem(key, note);
+        else localStorage.removeItem(key);
+      } catch { /* ignore */ }
+      toast(note ? "已保存账号备注" : "已清除账号备注");
+      await refresh(true);
+    } catch (e) {
+      toast(`保存备注失败：${e.message}`);
+    }
+    return;
+  }
   const value = window.prompt("备注（仅保存于此浏览器，留空清除）", clientNote(kind, id));
   if (value === null) return;
   try {
@@ -681,28 +715,56 @@ function renderGeminiAccounts(data) {
     : `<div class="warn-box">还没读到 AS_RESOURCE_URL，先在 .env 配置里确认 OAuth 授权服务已配置。</div>`;
 
   const rows = (g.accounts || []).length
-    ? g.accounts.map((a) => `
+    ? g.accounts.map((a) => {
+        const label = (a.label || clientNote("gemini", a.clientId) || "").trim();
+        const titleHtml = label
+          ? `<strong>${escapeHtml(label)}</strong> <span class="mono" style="color:var(--muted);font-size:11px;margin-left:4px;">${escapeHtml(a.clientId.slice(0, 8))}…</span>`
+          : `<strong>未命名账号</strong> <span class="mono" style="color:var(--muted);font-size:11px;margin-left:4px;">${escapeHtml(a.clientId.slice(0, 14))}…</span>`;
+        const regText = a.createdAt ? ` · 登记 ${formatShortDateTime(a.createdAt)}` : "";
+        let statusClass = "ok";
+        let statusText = "已授权活跃";
+        if (!a.inBridge) {
+          statusClass = "err";
+          statusText = "桥接缺失";
+        } else if (a.activeToken) {
+          statusClass = "ok";
+          statusText = "已授权活跃";
+        } else if (a.authorized) {
+          statusClass = "warn";
+          statusText = "令牌已过期";
+        } else {
+          statusClass = "";
+          statusText = "已注册 · 待授权";
+        }
+        const activeMeta = a.lastActiveAt
+          ? `最近活跃 ${relativeTime(a.lastActiveAt)}（${formatShortDateTime(a.lastActiveAt)}）${a.authCount ? ` · ${a.authCount} 次令牌` : ""}`
+          : "尚未在 Gemini 完成 PIN 授权";
+        return `
         <tr>
           <td>
-            <strong>${escapeHtml(clientNote("gemini", a.clientId) || `${a.clientId.slice(0, 18)}…`)}</strong>
-            <div class="mono" style="color:var(--muted);">回调尾号 ${escapeHtml(a.redirectTail || "-")}</div>
+            <div title="${escapeHtml(a.clientId)}">${titleHtml}</div>
+            <div class="mono" style="color:var(--muted);font-size:11px;margin-top:3px;" title="${escapeHtml(a.createdAt || "")}">回调尾号 ${escapeHtml(a.redirectTail || "-")}${escapeHtml(regText)}</div>
           </td>
           <td>
-            <span class="pill-tag ${a.inBridge ? "ok" : "err"}">${a.inBridge ? "桥接已注册" : "桥接缺失"}</span>
-            ${a.legacy ? '<span class="pill-tag warn">旧版单值</span>' : ""}
+            <div>
+              <span class="pill-tag ${statusClass}">${statusText}</span>
+              ${a.legacy ? '<span class="pill-tag warn">旧版单值</span>' : ""}
+            </div>
+            <div style="color:var(--muted);font-size:11px;margin-top:4px;" title="${escapeHtml(a.lastActiveAt || "")}">${escapeHtml(activeMeta)}</div>
           </td>
           <td class="r">
-            <button type="button" class="btn-sm" data-gemini-note="${escapeHtml(a.clientId)}">备注</button>
+            <button type="button" class="btn-sm" data-gemini-note="${escapeHtml(a.clientId)}">${label ? "改备注" : "备注"}</button>
             <button type="button" class="btn-sm danger" data-gemini-remove="${escapeHtml(a.clientId)}" style="height:24px;padding:0 8px;">移除</button>
           </td>
-        </tr>`).join("")
+        </tr>`;
+      }).join("")
     : `<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:14px;">还没有注册任何 Gemini 账号</td></tr>`;
 
   host.innerHTML = `
     <div class="kv-grid" style="margin-bottom:10px;">${issuerLine}</div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>账号 / 客户端 ID</th><th>注册状态</th><th class="r">操作</th></tr></thead>
+        <thead><tr><th>账号识别 / 客户端 ID</th><th>授权状态与活跃时间</th><th class="r">操作</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>
@@ -711,6 +773,10 @@ function renderGeminiAccounts(data) {
         桥接里还有 ${g.orphans.length} 个授权服务未登记的 client_id，应该删掉，否则它们永远授权失败。
       </div>` : ""}
     <div class="gem-form">
+      <div class="field" style="margin-bottom:10px;">
+        <label for="gem-note">账号备注（可选，保存到本机方便区分多账号）</label>
+        <input id="gem-note" type="text" placeholder="如 主号 / 工作号 / name@gmail.com" maxlength="64" />
+      </div>
       <div class="form-grid-2">
         <div class="field">
           <label for="gem-client-id">客户端 ID（client_id）</label>
@@ -733,12 +799,14 @@ function renderGeminiAccounts(data) {
 
   // Restore a draft that was being typed when the auto-refresh re-rendered.
   if (ui.geminiDraft) {
+    const noteInput = el("gem-note");
     const idInput = el("gem-client-id");
     const rdInput = el("gem-redirect");
+    if (noteInput) noteInput.value = ui.geminiDraft.label || "";
     if (idInput) idInput.value = ui.geminiDraft.clientId || "";
     if (rdInput) rdInput.value = ui.geminiDraft.redirectUri || "";
   }
-  for (const [id, key] of [["gem-client-id", "clientId"], ["gem-redirect", "redirectUri"]]) {
+  for (const [id, key] of [["gem-note", "label"], ["gem-client-id", "clientId"], ["gem-redirect", "redirectUri"]]) {
     el(id)?.addEventListener("input", (e) => {
       ui.geminiDraft = { ...(ui.geminiDraft || {}), [key]: e.target.value };
     });
@@ -746,6 +814,7 @@ function renderGeminiAccounts(data) {
 }
 
 async function addGeminiAccount() {
+  const label = (el("gem-note")?.value ?? "").trim().slice(0, 64);
   const clientId = (el("gem-client-id")?.value ?? "").trim();
   const redirectUri = (el("gem-redirect")?.value ?? "").trim();
   if (!clientId || !redirectUri) { toast("client_id 和 redirect_uri 都要填"); return; }
@@ -756,7 +825,7 @@ async function addGeminiAccount() {
     const res = await fetch("/api/gemini/accounts", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ clientId, redirectUri }),
+      body: JSON.stringify({ clientId, redirectUri, label }),
     });
     const result = await res.json();
     if (!result.ok) { toast(result.error || "保存失败"); return; }
