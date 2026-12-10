@@ -33,138 +33,169 @@
     </header>
 
     <main class="wrap">
-      <!-- TAB 1: 高密度通道总览 -->
+      <!-- TAB 1: 清爽分流工作台 -->
       <section class="pane" data-pane="overview">
-        <div class="stack">
-          <!-- Row 1: 5 节点通道状态 -->
-          <div class="card">
+        <div class="stack stack-relaxed">
+          <!-- Row 1: 紧凑全链路状态条 -->
+          <div class="card card-compact">
             <div class="card-head">
-              <h2 class="card-title">全链路通道状态</h2>
-              <span class="card-meta" id="ep-display">检测中…</span>
+              <div class="card-title-group">
+                <h2 class="card-title">通道状态</h2>
+                <span class="card-meta" id="ep-display">检测中…</span>
+              </div>
             </div>
             <div class="service-grid" id="service-grid"></div>
           </div>
 
-          <!-- Row 2: 接入内容 (左) + 安全水位与设备管理 (右) -->
-          <div class="main-split">
-            <div class="main-left">
-              <div class="card">
-                <div class="card-head">
-                  <div class="card-title-group">
-                    <h2 class="card-title">其他客户端接入</h2>
-                    <span class="pill-tag ok">密钥直签 · 免重启</span>
-                  </div>
-                  <span class="card-meta">Gemini 请直接使用右侧专属卡片</span>
+          <!-- Row 2: 醒目主分流切换器（一次只聚焦一件事，告别满屏文字墙） -->
+          <div class="hub-switcher" role="tablist" aria-label="接入与设备视图">
+            <button type="button" class="hub-tab active" data-hub="gemini" role="tab" aria-selected="true">
+              <span class="hub-icon hub-icon-gem">✦</span>
+              <span class="hub-copy">
+                <strong>Gemini 网页版</strong>
+                <span>OAuth 多账号 · 热更新免重启</span>
+              </span>
+              <span class="hub-pill" id="hub-gem-badge">推荐</span>
+            </button>
+            <button type="button" class="hub-tab" data-hub="clients" role="tab" aria-selected="false">
+              <span class="hub-icon hub-icon-cli">⚡</span>
+              <span class="hub-copy">
+                <strong>Muse / 豆包 / 其他客户端</strong>
+                <span>密钥一键直签 · 默认机主权限</span>
+              </span>
+            </button>
+            <button type="button" class="hub-tab" data-hub="devices" role="tab" aria-selected="false">
+              <span class="hub-icon hub-icon-dev">◈</span>
+              <span class="hub-copy">
+                <strong>已接入设备与安全</strong>
+                <span>Owner 开关 · 吊销 · 授权目录</span>
+              </span>
+              <span class="hub-pill" id="cli-count">0 台</span>
+            </button>
+          </div>
+
+          <!-- Hub Panel A: Gemini 网页版专属（宽敞双栏，默认首屏展示） -->
+          <div class="hub-panel" data-hub-panel="gemini">
+            <div class="card card-featured-gemini" id="gemini-card">
+              <div class="card-head">
+                <div class="card-title-group">
+                  <h2 class="card-title card-title-lg">Gemini 网页版接入</h2>
+                  <span class="gem-badge">✦ OAuth 多账号 · 免重启热更新</span>
                 </div>
-
-                <div class="mode-picker" id="mode-picker">
-                  <button type="button" class="mode-card active" data-mode="connector">
-                    <strong>自动连接器</strong>
-                    <span>Muse、Aily、豆包、Claude Desktop、Cursor、Cline（支持 Bearer 密钥）</span>
-                  </button>
-                  <button type="button" class="mode-card" data-mode="manual">
-                    <strong>手动协议</strong>
-                    <span>只有 HTTP 能力：纯 API 模型、无连接器的编排平台、代码沙盒</span>
-                  </button>
-                </div>
-
-                <div class="form-grid-2">
-                  <div class="field">
-                    <label for="inp-label">客户端备注名（建议格式：平台-账号-序号）</label>
-                    <input id="inp-label" type="text" value="cloud-agent-01" placeholder="如 muse-luvi-01" maxlength="64" />
-                    <div class="preset-row">
-                      <button type="button" class="btn-sm preset-chip" data-label-preset="muse">+ muse</button>
-                      <button type="button" class="btn-sm preset-chip" data-label-preset="doubao">+ doubao</button>
-                      <button type="button" class="btn-sm preset-chip" data-label-preset="aily">+ aily</button>
-                      <button type="button" class="btn-sm preset-chip" data-label-preset="cursor">+ cursor</button>
-                      <button type="button" class="btn-sm preset-chip" data-label-preset="claude">+ claude</button>
-                      <button type="button" class="btn-sm preset-chip" data-label-preset="codex">+ codex</button>
-                    </div>
-                  </div>
-                  <div class="field">
-                    <label for="inp-host">网关域名（同步 .env PUBLIC_HOST / NGROK）</label>
-                    <input id="inp-host" type="text" placeholder="未配公网域名时走 127.0.0.1:3000" maxlength="128" />
-                  </div>
-                </div>
-
-                <div class="chip-row" id="var-chips"></div>
-                <pre class="code-box" id="code-box"></pre>
-                <div class="manual-panel" id="manual-panel" hidden></div>
-
-                <label class="owner-check-row">
-                  <input id="chk-grant-owner" type="checkbox" checked />
-                  <span><strong>授予机主（Owner）权限</strong>（默认勾选：多账户同时控制本机与浏览器插件，免重启即时生效，身份请求头自动填 <code>owner</code>）</span>
-                </label>
-
-                <div class="action-bar">
-                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                    <button type="button" class="btn-primary" id="btn-mint">签发独立密钥并注入</button>
-                    <button type="button" class="btn-sm" id="btn-copy-prompt" style="height:36px;padding:0 14px;">一键复制</button>
-                    <button type="button" class="btn-sm" id="btn-copy-json" style="height:36px;padding:0 14px;">复制 JSON 配置</button>
-                  </div>
-                  <span class="card-meta" id="prompt-meta">未签发独立密钥（占位预览）</span>
-                </div>
-
-                <div id="provision-result" class="provision-result" hidden></div>
+                <span class="card-meta" id="gem-count">0 个账号</span>
               </div>
+              <p class="card-note">
+                Gemini 专用通道（无需使用密钥直签）。每个 Google 账号在 Gemini 里建连接器会拿到独立回调 URI，在此登记后立即热生效，直接切回弹窗点下一步即可。
+              </p>
 
-              <!-- 审计卡片跟随左栏，避免被较高的右栏撑出空白 -->
-              <div class="card">
-                <div class="card-head">
-                  <h2 class="card-title">通道延迟与 OAuth 授权审计</h2>
-                  <span class="card-meta" id="rtt-label">探测中…</span>
+              <div class="gemini-layout">
+                <div class="gemini-main">
+                  <div id="gem-accounts"></div>
                 </div>
-                <canvas class="wave-canvas" id="wave-canvas"></canvas>
-                <div class="table-wrap">
-                  <table>
-                    <thead><tr><th>结果</th><th>回调目标域</th><th class="r">时间</th></tr></thead>
-                    <tbody id="audit-tbody"></tbody>
-                  </table>
-                </div>
+
+                <aside class="gemini-side">
+                  <div class="side-box">
+                    <div class="side-box-title">4 步极速接入（免重启）</div>
+                    <ol class="clean-steps">
+                      <li><strong>确认设备 PIN</strong>：下方显示「已设置」即可直接沿用，所有 Gemini 账号共用一个 PIN。</li>
+                      <li><strong>Gemini 填网址拿回调</strong>：打开「关联的应用 → 自定义」，填左侧 OAuth 地址；展开「其他设置」留空 ID 与密钥，点「复制重定向 URI」。</li>
+                      <li><strong>左侧生成并登记</strong>：把回调 URI 贴进左侧，点「生成 ID」「复制 ID」，再点「添加 / 更新账号」。</li>
+                      <li><strong>回弹窗完成授权</strong>：无需重启！把刚复制的 <strong>UUID</strong> 填入 Gemini「客户端 ID」（密钥留空），点下一步输入 PIN 即通。</li>
+                    </ol>
+                  </div>
+
+                  <form id="gem-pin-form" class="side-box gem-pin-box">
+                    <div class="field">
+                      <label for="gem-pin">Gemini OAuth 设备 PIN <span id="gem-pin-status" class="card-meta"></span></label>
+                      <input id="gem-pin" type="password" autocomplete="new-password" required minlength="8" maxlength="128" pattern="[A-Za-z0-9_\-]{8,128}" placeholder="8–128 位字母、数字、下划线或连字符" />
+                    </div>
+                    <div class="wiz-foot">
+                      <span class="card-meta">保存后热更新生效，已关联账号不掉线</span>
+                      <button class="btn-sm" type="submit">保存 PIN</button>
+                    </div>
+                  </form>
+                </aside>
               </div>
             </div>
+          </div>
 
-            <div class="right-stack">
-              <div class="card card-featured-gemini" id="gemini-card">
-                <div class="card-head">
-                  <div class="card-title-group">
-                    <h2 class="card-title">Gemini 网页版接入</h2>
-                    <span class="gem-badge">✦ OAuth 多账号 · 热更新免重启</span>
-                  </div>
-                  <span class="card-meta" id="gem-count">0 个账号</span>
+          <!-- Hub Panel B: Muse / 豆包 / Aily / Cursor 密钥直签 -->
+          <div class="hub-panel" data-hub-panel="clients" hidden>
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title-group">
+                  <h2 class="card-title card-title-lg">其他客户端接入</h2>
+                  <span class="pill-tag ok">密钥直签 · 免重启</span>
                 </div>
-                <p class="card-note">
-                  Gemini 专用通道（无需左侧密钥签发）。每个 Google 账号在 Gemini 建连接器都有独立回调 URI，在此登记后立即热生效，直接回弹窗点下一步即可。
-                </p>
-                <details class="path-box">
-                  <summary>Gemini 接入引导（首次或新增账号）</summary>
-                  <ol>
-                    <li><strong>先确认设备 PIN。</strong> 下方显示「已设置」就沿用原 PIN，新增账号不用更换；若「未设置」，先保存一个。</li>
-                    <li><strong>Gemini 先只填网址。</strong> 打开「关联的应用 → 自定义」，填下方的 OAuth MCP 地址。展开「其他设置」，客户端 ID 和密钥先留空，点「复制重定向 URI」。保持弹窗打开，先别点「下一步」。</li>
-                    <li><strong>回工作台登记。</strong> 粘贴回调 URI，点「生成 ID」和「复制 ID」，保留这串 ID，再点「添加 / 更新账号」。每个新增账号使用自己的 ID 和回调。</li>
-                    <li><strong>保存后热更新即时生效，直接回 Gemini。</strong> 无需重启通道，回到同一个 Gemini 弹窗，填入刚登记的客户端 ID（UUID，不是网址），<strong>客户端密钥始终留空</strong>，再点「下一步」。</li>
-                    <li><strong>在 WinMCP 授权页输入设备 PIN。</strong> 批准并返回 Gemini 后，调用 WinMCP 的 <code>ping</code>，返回 <code>pong</code> 即连通。</li>
-                  </ol>
-                  <p class="card-note">每台 WinMCP 部署只有一个 OAuth PIN，所有 Gemini 账号共用。保存新 PIN 会立即热更新替换旧 PIN，已关联账号不会因此解绑。PIN 只输在 WinMCP 授权页，不是客户端密钥，也不要贴到聊天里。</p>
-                </details>
-                <div id="gem-accounts"></div>
-                <form id="gem-pin-form" class="gem-form">
-                  <div class="field">
-                    <label for="gem-pin">Gemini OAuth PIN <span id="gem-pin-status" class="card-meta"></span></label>
-                    <input id="gem-pin" type="password" autocomplete="new-password" required minlength="8" maxlength="128" pattern="[A-Za-z0-9_\-]{8,128}" placeholder="8–128 位字母、数字、下划线或连字符" />
-                  </div>
-                  <div class="wiz-foot"><button class="btn-sm" type="submit">保存 OAuth PIN</button></div>
-                </form>
+                <span class="card-meta">适用于 Muse、豆包、Aily、Cursor、Claude Desktop</span>
               </div>
 
+              <div class="mode-picker" id="mode-picker">
+                <button type="button" class="mode-card active" data-mode="connector">
+                  <strong>自动连接器 / 提示词模式</strong>
+                  <span>Muse、Aily、豆包、Claude Desktop、Cursor、Cline</span>
+                </button>
+                <button type="button" class="mode-card" data-mode="manual">
+                  <strong>手动 HTTP / JSON-RPC 参数</strong>
+                  <span>纯 API 模型、无连接器的编排平台、代码沙盒</span>
+                </button>
+              </div>
+
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="inp-label">客户端备注名（建议：平台-账号-序号）</label>
+                  <input id="inp-label" type="text" value="cloud-agent-01" placeholder="如 muse-luvi-01" maxlength="64" />
+                  <div class="preset-row">
+                    <button type="button" class="btn-sm preset-chip" data-label-preset="muse">+ muse</button>
+                    <button type="button" class="btn-sm preset-chip" data-label-preset="doubao">+ doubao</button>
+                    <button type="button" class="btn-sm preset-chip" data-label-preset="aily">+ aily</button>
+                    <button type="button" class="btn-sm preset-chip" data-label-preset="cursor">+ cursor</button>
+                    <button type="button" class="btn-sm preset-chip" data-label-preset="claude">+ claude</button>
+                    <button type="button" class="btn-sm preset-chip" data-label-preset="codex">+ codex</button>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="inp-host">网关域名（同步 .env PUBLIC_HOST / NGROK）</label>
+                  <input id="inp-host" type="text" placeholder="未配公网域名时走 127.0.0.1:3000" maxlength="128" />
+                </div>
+              </div>
+
+              <label class="owner-check-row">
+                <input id="chk-grant-owner" type="checkbox" checked />
+                <span><strong>授予机主（Owner）权限</strong>（默认勾选：多账户同时控制本机与浏览器插件，免重启即时生效，身份请求头自动填 <code>owner</code>）</span>
+              </label>
+
+              <div class="action-bar action-bar-prominent">
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn-primary" id="btn-mint">⚡ 一键直签密钥并注入</button>
+                  <button type="button" class="btn-sm" id="btn-copy-prompt" style="height:36px;padding:0 14px;">复制完整接入提示词</button>
+                  <button type="button" class="btn-sm" id="btn-copy-json" style="height:36px;padding:0 14px;">复制 JSON 配置</button>
+                </div>
+                <span class="card-meta" id="prompt-meta">未签发独立密钥（占位预览）</span>
+              </div>
+
+              <div class="chip-row" id="var-chips"></div>
+              <div id="provision-result" class="provision-result" hidden></div>
+              <div class="manual-panel" id="manual-panel" hidden></div>
+
+              <details class="prompt-drawer">
+                <summary>查看完整接入提示词预览（已可点击上方按钮直接复制）</summary>
+                <pre class="code-box" id="code-box"></pre>
+              </details>
+            </div>
+          </div>
+
+          <!-- Hub Panel C: 已接入设备管理与安全水位 -->
+          <div class="hub-panel" data-hub-panel="devices" hidden>
+            <div class="devices-grid">
               <div class="card">
                 <div class="card-head">
-                  <h2 class="card-title">已接入客户端</h2>
-                  <span class="card-meta" id="cli-count">0 台</span>
+                  <h2 class="card-title card-title-lg">已接入客户端</h2>
+                  <span class="card-meta">Owner 开关免重启即时生效</span>
                 </div>
                 <div class="table-wrap">
                   <table>
-                    <thead><tr><th>设备 / ID</th><th>活跃</th><th class="r">操作</th></tr></thead>
+                    <thead><tr><th>设备 / 识别 / ID</th><th>活跃</th><th class="r">操作</th></tr></thead>
                     <tbody id="cli-tbody"></tbody>
                   </table>
                 </div>
@@ -172,7 +203,7 @@
 
               <div class="card">
                 <div class="card-head">
-                  <h2 class="card-title">当前安全水位</h2>
+                  <h2 class="card-title card-title-lg">当前安全水位</h2>
                   <span class="card-meta">源自 .env 实时推导</span>
                 </div>
                 <div class="kv-grid" id="kv-grid"></div>
@@ -180,23 +211,44 @@
             </div>
           </div>
 
-          <!-- Row 3: 守护日志（审计已并入左栏，避免重复 id） -->
-          <div class="bottom-split bottom-split-single">
-            <div class="card">
-              <div class="card-head">
-                <h2 class="card-title">守护通道日志（已自动脱敏）</h2>
-                <div style="display:flex;align-items:center;gap:6px;">
-                  <div class="preset-tabs" id="log-filters">
-                    <button type="button" class="p-tab active" data-filter="all" style="height:24px;padding:0 9px;font-size:11px;">全部</button>
-                    <button type="button" class="p-tab" data-filter="tunnel" style="height:24px;padding:0 9px;font-size:11px;">隧道</button>
-                    <button type="button" class="p-tab" data-filter="warn" style="height:24px;padding:0 9px;font-size:11px;">告警</button>
+          <!-- Row 3: 诊断与实时日志（默认折叠，保持主界面清爽） -->
+          <details class="diag-drawer">
+            <summary class="diag-summary">
+              <span><strong>实时诊断与守护日志</strong> · 通道延迟波形、OAuth 授权审计与脱敏日志</span>
+              <span class="card-meta" id="rtt-label">探测中…</span>
+            </summary>
+            <div class="diag-body">
+              <div class="diag-grid">
+                <div class="card">
+                  <div class="card-head">
+                    <h2 class="card-title">通道延迟与 OAuth 授权审计</h2>
                   </div>
-                  <button type="button" class="btn-sm" id="copy-logs" style="height:26px;">复制</button>
+                  <canvas class="wave-canvas" id="wave-canvas"></canvas>
+                  <div class="table-wrap">
+                    <table>
+                      <thead><tr><th>结果</th><th>回调目标域</th><th class="r">时间</th></tr></thead>
+                      <tbody id="audit-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div class="card">
+                  <div class="card-head">
+                    <h2 class="card-title">守护通道日志（已自动脱敏）</h2>
+                    <div style="display:flex;align-items:center;gap:6px;">
+                      <div class="preset-tabs" id="log-filters">
+                        <button type="button" class="p-tab active" data-filter="all" style="height:24px;padding:0 9px;font-size:11px;">全部</button>
+                        <button type="button" class="p-tab" data-filter="tunnel" style="height:24px;padding:0 9px;font-size:11px;">隧道</button>
+                        <button type="button" class="p-tab" data-filter="warn" style="height:24px;padding:0 9px;font-size:11px;">告警</button>
+                      </div>
+                      <button type="button" class="btn-sm" id="copy-logs" style="height:26px;">复制</button>
+                    </div>
+                  </div>
+                  <pre class="log-term" id="log-term">正在读取通道日志…</pre>
                 </div>
               </div>
-              <pre class="log-term" id="log-term">正在读取通道日志…</pre>
             </div>
-          </div>
+          </details>
         </div>
       </section>
 

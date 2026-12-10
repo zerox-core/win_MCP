@@ -4,6 +4,9 @@ const el = (id) => document.getElementById(id);
 
 const ui = {
   tab: "overview",
+  hub: (() => {
+    try { return localStorage.getItem("winmcp:hub") || "gemini"; } catch { return "gemini"; }
+  })(),
   theme: "dark",
   // Two ways in, and only two: a connector that speaks MCP natively, or a model
   // that only has HTTP and must be handed the JSON-RPC protocol.
@@ -1540,7 +1543,24 @@ function switchTab(tabName) {
   if (tabName === "overview") drawWave();
 }
 
+function setHub(hub) {
+  const valid = ["gemini", "clients", "devices"].includes(hub) ? hub : "gemini";
+  ui.hub = valid;
+  try { localStorage.setItem("winmcp:hub", valid); } catch {}
+  document.querySelectorAll("[data-hub]").forEach((btn) => {
+    const on = btn.dataset.hub === valid;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  document.querySelectorAll("[data-hub-panel]").forEach((panel) => {
+    panel.hidden = panel.dataset.hubPanel !== valid;
+  });
+}
+
 document.addEventListener("click", async (e) => {
+  const hubBtn = e.target.closest("[data-hub]");
+  if (hubBtn) { setHub(hubBtn.dataset.hub); return; }
+
   const tab = e.target.closest("[data-tab]");
   if (tab) { switchTab(tab.dataset.tab); return; }
 
@@ -1761,3 +1781,4 @@ window.addEventListener("resize", drawWave);
 
 refresh(true);
 setInterval(() => refresh(false), 4000);
+setHub(ui.hub);
