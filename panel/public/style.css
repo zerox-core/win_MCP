@@ -1267,3 +1267,235 @@ tbody tr:last-child td { border-bottom: none; }
   .bb-steps-grid { grid-template-columns: 1fr; }
   .pin-alert-banner { flex-direction: column; align-items: flex-start; }
 }
+
+/* ── 宽屏舒展排版增强（减少拥挤感） ── */
+body {
+  font-size: 14.5px;
+}
+
+.topbar-inner {
+  max-width: 1560px;
+  height: 60px;
+  padding: 0 28px;
+}
+
+.brand-name {
+  font-size: 17px;
+}
+
+.wrap {
+  max-width: 1560px;
+  padding: 20px 28px 48px;
+}
+
+.overview-stack {
+  gap: 20px;
+}
+
+.card {
+  padding: 22px 24px;
+  border-radius: 16px;
+}
+
+.card-compact {
+  padding: 16px 20px;
+}
+
+.card-head {
+  margin-bottom: 14px;
+}
+
+.card-title {
+  font-size: 15.5px;
+}
+
+.card-title-lg {
+  font-size: 18px;
+}
+
+.card-meta,
+.card-note {
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.card-note {
+  margin-bottom: 14px;
+}
+
+.svc-grid {
+  gap: 12px;
+}
+
+.svc-item {
+  padding: 13px 15px;
+}
+
+.svc-name {
+  font-size: 14px;
+}
+
+.svc-desc {
+  font-size: 12.5px;
+}
+
+.svc-port,
+.svc-ms {
+  font-size: 12px;
+}
+
+.hub-bar {
+  gap: 14px;
+}
+
+.hub-tab {
+  padding: 14px 18px;
+  border-radius: 14px;
+}
+
+.hub-copy strong {
+  font-size: 15px;
+}
+
+.hub-copy span {
+  font-size: 12.5px;
+}
+
+.hub-pill {
+  font-size: 12px;
+  padding: 3px 10px;
+}
+
+.gemini-layout {
+  grid-template-columns: minmax(0, 1.55fr) minmax(360px, 1fr);
+  gap: 22px;
+}
+
+.gemini-side {
+  gap: 16px;
+}
+
+.devices-grid {
+  gap: 20px;
+}
+
+table {
+  font-size: 13.5px;
+}
+
+th {
+  padding: 10px 14px;
+  font-size: 12px;
+}
+
+td {
+  padding: 12px 14px;
+}
+
+.mono {
+  font-size: 12.5px;
+}
+
+.pill-tag {
+  font-size: 11.5px;
+  padding: 3px 9px;
+}
+
+.field label {
+  font-size: 12.5px;
+  margin-bottom: 6px;
+}
+
+input[type="text"],
+input[type="password"] {
+  height: 40px;
+  padding: 0 13px;
+  font-size: 13.5px;
+}
+
+.btn-sm {
+  height: 30px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+
+.btn-primary {
+  height: 38px;
+  padding: 0 18px;
+  font-size: 13.5px;
+}
+
+.side-box {
+  padding: 18px 20px;
+  border-radius: 14px;
+}
+
+.side-box-title {
+  font-size: 14px;
+  margin-bottom: 10px;
+}
+
+.clean-steps {
+  font-size: 13.5px;
+  line-height: 1.75;
+  gap: 10px;
+}
+
+.pin-box-desc {
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.kv-k {
+  font-size: 12px;
+}
+
+.kv-v {
+  font-size: 13.5px;
+}
+
+.code-box {
+  font-size: 13px;
+  line-height: 1.65;
+  padding: 16px 18px;
+}
+
+.prompt-drawer > summary {
+  font-size: 13.5px;
+}
+
+.bb-profiles-row {
+  padding: 12px 16px;
+  margin-bottom: 16px;
+}
+
+.bb-steps-grid {
+  gap: 16px;
+}
+
+.bb-step {
+  padding: 16px 18px;
+  gap: 10px;
+}
+
+.bb-step-head {
+  font-size: 14px;
+}
+
+.bb-step p {
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.bb-code-row {
+  padding: 8px 10px;
+}
+
+.bb-code-row code {
+  font-size: 12px;
+}
+
+.diag-summary {
+  padding: 14px 18px;
+  font-size: 13.5px;
+}
