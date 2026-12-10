@@ -1135,6 +1135,7 @@ tbody tr:last-child td { border-bottom: none; }
 }
 
 /* ── Gemini PIN 醒目引导（尤其未配置态） ── */
+.pin-alert-banner[hidden] { display: none; }
 .pin-alert-banner {
   display: flex;
   align-items: center;
