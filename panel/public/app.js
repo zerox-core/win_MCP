@@ -861,6 +861,125 @@ function requestRemoveGemini(clientId) {
   );
 }
 
+function renderGeminiPinGuide(data) {
+  const configured = data.gemini?.pinConfigured;
+  const banner = el("gem-pin-banner");
+  const form = el("gem-pin-form");
+  const status = el("gem-pin-status");
+  const submit = el("gem-pin-submit");
+  const hint = el("gem-pin-hint");
+  const hubBadge = el("hub-gem-badge");
+  const input = el("gem-pin");
+
+  if (configured === false) {
+    if (banner) banner.hidden = false;
+    if (form) { form.classList.add("pin-missing"); form.classList.remove("pin-ready"); }
+    if (status) { status.className = "pill-tag warn"; status.textContent = "未设置 · 必配"; }
+    if (submit) { submit.className = "btn-primary"; submit.style.height = "30px"; submit.style.fontSize = "12px"; submit.textContent = "立即保存 PIN"; }
+    if (hint) hint.textContent = "当前尚未配置设备 PIN，Gemini 授权页将无法验证身份。请先输入 8 位以上字母/数字/下划线/连字符并保存。";
+    if (input) input.placeholder = "必填：输入 8–128 位自定义设备 PIN";
+    if (hubBadge) { hubBadge.className = "hub-pill warn"; hubBadge.textContent = "需设 PIN"; }
+  } else if (configured === true) {
+    if (banner) banner.hidden = true;
+    if (form) { form.classList.remove("pin-missing"); form.classList.add("pin-ready"); }
+    if (status) { status.className = "pill-tag ok"; status.textContent = "已设置 · 热更新"; }
+    if (submit) { submit.className = "btn-sm"; submit.style.height = ""; submit.style.fontSize = ""; submit.textContent = "更新 PIN"; }
+    if (hint) hint.textContent = "所有 Gemini 账号共用一个 PIN。仅在 WinMCP 授权弹窗输入，切勿填进 Gemini「客户端密钥」或发到聊天里。";
+    if (input) input.placeholder = "如需更换，输入新 PIN（8–128 位）";
+    if (hubBadge) { hubBadge.className = "hub-pill"; hubBadge.textContent = "推荐"; }
+  } else {
+    if (banner) banner.hidden = true;
+    if (status) { status.className = "pill-tag"; status.textContent = "状态未知"; }
+  }
+}
+
+function renderBrowserBridge(data) {
+  const host = el("browser-bridge-body");
+  const pill = el("bb-status-pill");
+  const portMeta = el("bb-port-meta");
+  if (!host) return;
+  const bb = data.browserBridge || {};
+  const port = bb.port || 9334;
+  const profiles = Array.isArray(bb.profiles) ? bb.profiles : [];
+  const extDir = bb.extensionDir || "F:\\win_MCP\\browser-bridge\\extension";
+  const serverDir = bb.serverDir || "F:\\win_MCP\\browser-bridge\\server";
+  const tokenFile = bb.tokenFile || "F:\\win_MCP\\browser-bridge\\server\\bridge-token.txt";
+  const startCmd = `cd ${serverDir} && node bridge-server.mjs`;
+
+  if (portMeta) portMeta.textContent = `127.0.0.1:${port} · 免重启 Chrome · 无 webdriver 特征`;
+  if (pill) {
+    if (bb.reachable && profiles.length > 0) {
+      pill.className = "pill-tag ok";
+      pill.textContent = `已连接 ${profiles.length} 个 Chrome`;
+    } else if (bb.reachable) {
+      pill.className = "pill-tag warn";
+      pill.textContent = "桥接在线 · 等待扩展连接";
+    } else {
+      pill.className = "pill-tag";
+      pill.textContent = "桥接未启动（可选）";
+    }
+  }
+
+  const profileHtml = profiles.length
+    ? profiles.map((p) => {
+        const label = p.email || p.profile || "Chrome Profile";
+        return `<span class="pill-tag ok">● ${escapeHtml(label)}</span>`;
+      }).join("")
+    : `<span class="card-meta">${bb.reachable ? "当前还没有 Chrome 扩展连入，请按下方第 2 步在 Chrome 中加载扩展。" : "桥接服务尚未启动，如需让 AI 控制本机 Chrome，请按下方 3 步开启。"}</span>`;
+
+  const pairNote = bb.autoConfigReady
+    ? "本机扩展目录已内置 <code>auto-config.json</code>，加载后通常会自动连上并亮绿标 <strong>ON</strong>；若未自动连上，点扩展图标粘贴 <code>bridge-token.txt</code> 内容并点 <strong>Save &amp; connect</strong>。"
+    : "点浏览器右上角扩展图标 → 打开下方 <code>bridge-token.txt</code> 复制 64 位 token 粘进 <strong>Bridge token</strong> → 点 <strong>Save &amp; connect</strong>，徽标变绿 <strong>ON</strong> 即连通。";
+
+  host.innerHTML = `
+    <div class="bb-profiles-row">
+      <span class="kv-k" style="margin-right:8px;">已连浏览器</span>
+      <div class="chip-row" style="margin:0;">${profileHtml}</div>
+    </div>
+    <div class="bb-steps-grid">
+      <div class="bb-step">
+        <div class="bb-step-head">
+          <strong>1. 启动桥接中继</strong>
+          <span class="pill-tag ${bb.reachable ? "ok" : ""}">${bb.reachable ? "已运行" : "待启动"}</span>
+        </div>
+        <p>首次运行会自动生成 <code>bridge-token.txt</code>（64 位本机钥匙，切勿外传）。若已随守护进程启动则无需手动执行。</p>
+        <div class="bb-code-row">
+          <code class="mono">${escapeHtml(startCmd)}</code>
+          <button type="button" class="btn-sm" data-copy-text="${escapeHtml(startCmd)}">复制命令</button>
+        </div>
+      </div>
+
+      <div class="bb-step">
+        <div class="bb-step-head">
+          <strong>2. Chrome 加载扩展（每个 Profile 一次）</strong>
+          <span class="card-meta">支持多账号同时控</span>
+        </div>
+        <p>打开 <code>chrome://extensions</code> → 右上角开启<strong>开发者模式</strong> → 点<strong>加载已解压的扩展程序</strong> → 选择下方扩展目录。</p>
+        <div class="bb-code-row">
+          <code class="mono">chrome://extensions</code>
+          <button type="button" class="btn-sm" data-copy-text="chrome://extensions">复制网址</button>
+        </div>
+        <div class="bb-code-row" style="margin-top:6px;">
+          <code class="mono">${escapeHtml(extDir)}</code>
+          <button type="button" class="btn-sm" data-copy-text="${escapeHtml(extDir)}">复制目录</button>
+        </div>
+      </div>
+
+      <div class="bb-step">
+        <div class="bb-step-head">
+          <strong>3. 配对令牌与权限</strong>
+          <span class="pill-tag ${bb.autoConfigReady ? "ok" : ""}">${bb.autoConfigReady ? "已自动预配" : "需粘贴 Token"}</span>
+        </div>
+        <p>${pairNote}</p>
+        <div class="bb-code-row">
+          <code class="mono">${escapeHtml(tokenFile)}</code>
+          <button type="button" class="btn-sm" data-copy-text="${escapeHtml(tokenFile)}">复制路径</button>
+        </div>
+        <p style="margin-top:6px;">只有开启了 <strong>Owner（机主）权限</strong> 的客户端才能调用 <code>browser_control</code>；多个 Chrome 窗口/账号共用同一 token。</p>
+      </div>
+    </div>`;
+}
+
 // ---------------------------------------------------------------------------
 // 4. 动态四步引导向导
 // ---------------------------------------------------------------------------
@@ -1586,9 +1705,8 @@ async function refresh(forceConfig = false) {
     renderOverview(data);
     renderPrompt();
     renderGeminiAccounts(data);
-    el("gem-pin-status").textContent = data.gemini?.pinConfigured === undefined
-      ? "（状态未知）"
-      : data.gemini.pinConfigured ? "（已设置）" : "（未设置）";
+    renderGeminiPinGuide(data);
+    renderBrowserBridge(data);
     renderCapabilities(data);
     renderConfig(data, forceConfig);
     renderPermissions(data);
@@ -1811,6 +1929,13 @@ el("theme-btn").addEventListener("click", () => {
   ui.theme = ui.theme === "dark" ? "light" : "dark";
   document.documentElement.setAttribute("data-theme", ui.theme);
   drawWave();
+});
+
+el("gem-pin-jump")?.addEventListener("click", () => {
+  const input = el("gem-pin");
+  if (!input) return;
+  input.scrollIntoView({ behavior: "smooth", block: "center" });
+  input.focus();
 });
 
 el("gem-pin-form").addEventListener("submit", async (event) => {

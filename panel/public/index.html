@@ -68,7 +68,7 @@
               <span class="hub-icon hub-icon-dev">◈</span>
               <span class="hub-copy">
                 <strong>已接入设备与安全</strong>
-                <span>Owner 开关 · 吊销 · 授权目录</span>
+                <span>Owner 开关 · 浏览器桥 · 安全水位</span>
               </span>
               <span class="hub-pill" id="cli-count">0 台</span>
             </button>
@@ -88,32 +88,44 @@
                 Gemini 专用通道（无需使用密钥直签）。每个 Google 账号在 Gemini 里建连接器会拿到独立回调 URI，在此登记后立即热生效，直接切回弹窗点下一步即可。
               </p>
 
+              <div id="gem-pin-banner" class="pin-alert-banner" hidden>
+                <div class="pin-alert-copy">
+                  <strong>⚠ 尚未配置 Gemini OAuth 设备 PIN（首次必配）</strong>
+                  <span>所有 Gemini 账号在首次授权时都需要输入此 PIN 验证机主身份；未设置前无法完成授权。请在右侧设置 8 位以上密码，保存后自动热生效，无需重启。</span>
+                </div>
+                <button type="button" class="btn-primary" id="gem-pin-jump" style="height:32px;font-size:12px;flex:none;">立即设置 PIN →</button>
+              </div>
+
               <div class="gemini-layout">
                 <div class="gemini-main">
                   <div id="gem-accounts"></div>
                 </div>
 
                 <aside class="gemini-side">
-                  <div class="side-box">
-                    <div class="side-box-title">4 步极速接入（免重启）</div>
-                    <ol class="clean-steps">
-                      <li><strong>确认设备 PIN</strong>：下方显示「已设置」即可直接沿用，所有 Gemini 账号共用一个 PIN。</li>
-                      <li><strong>Gemini 填网址拿回调</strong>：打开「关联的应用 → 自定义」，填左侧 OAuth 地址；展开「其他设置」留空 ID 与密钥，点「复制重定向 URI」。</li>
-                      <li><strong>左侧生成并登记</strong>：把回调 URI 贴进左侧，点「生成 ID」「复制 ID」，再点「添加 / 更新账号」。</li>
-                      <li><strong>回弹窗完成授权</strong>：无需重启！把刚复制的 <strong>UUID</strong> 填入 Gemini「客户端 ID」（密钥留空），点下一步输入 PIN 即通。</li>
-                    </ol>
-                  </div>
-
                   <form id="gem-pin-form" class="side-box gem-pin-box">
+                    <div class="pin-box-head">
+                      <label for="gem-pin" style="margin:0;font-weight:600;color:var(--text);">步骤 1 · Gemini 设备 PIN</label>
+                      <span id="gem-pin-status" class="pill-tag">检测中</span>
+                    </div>
+                    <p class="pin-box-desc" id="gem-pin-hint">所有 Gemini 账号共用一个 PIN。只在 WinMCP 授权页输入，切勿填进 Gemini「客户端密钥」或发到聊天里。</p>
                     <div class="field">
-                      <label for="gem-pin">Gemini OAuth 设备 PIN <span id="gem-pin-status" class="card-meta"></span></label>
-                      <input id="gem-pin" type="password" autocomplete="new-password" required minlength="8" maxlength="128" pattern="[A-Za-z0-9_\-]{8,128}" placeholder="8–128 位字母、数字、下划线或连字符" />
+                      <input id="gem-pin" type="password" autocomplete="new-password" required minlength="8" maxlength="128" pattern="[A-Za-z0-9_\-]{8,128}" placeholder="设置 8–128 位字母、数字、下划线或连字符" />
                     </div>
                     <div class="wiz-foot">
                       <span class="card-meta">保存后热更新生效，已关联账号不掉线</span>
-                      <button class="btn-sm" type="submit">保存 PIN</button>
+                      <button class="btn-sm" id="gem-pin-submit" type="submit">保存 PIN</button>
                     </div>
                   </form>
+
+                  <div class="side-box">
+                    <div class="side-box-title">4 步极速接入（免重启）</div>
+                    <ol class="clean-steps">
+                      <li><strong>先确认上方设备 PIN</strong>：显示「已设置」即可直接沿用；未设置请先在上方保存一个 8 位以上 PIN。</li>
+                      <li><strong>Gemini 填网址拿回调</strong>：打开「关联的应用 → 自定义」，填左侧 OAuth 地址；展开「其他设置」留空 ID 与密钥，点「复制重定向 URI」。</li>
+                      <li><strong>左侧生成并登记</strong>：把回调 URI 贴进左侧，可顺手填账号备注，点「生成 ID」「复制 ID」，再点「添加 / 更新账号」。</li>
+                      <li><strong>回弹窗完成授权</strong>：无需重启！把刚复制的 <strong>UUID</strong> 填入 Gemini「客户端 ID」（密钥留空），点下一步输入 PIN 即通。</li>
+                    </ol>
+                  </div>
                 </aside>
               </div>
             </div>
@@ -208,6 +220,17 @@
                 </div>
                 <div class="kv-grid" id="kv-grid"></div>
               </div>
+            </div>
+
+            <div class="card browser-bridge-card" id="browser-bridge-card" style="margin-top:16px;">
+              <div class="card-head">
+                <div class="card-title-group">
+                  <h2 class="card-title card-title-lg">浏览器桥（Chrome 扩展实时控制）</h2>
+                  <span class="pill-tag" id="bb-status-pill">检测中</span>
+                </div>
+                <span class="card-meta" id="bb-port-meta">127.0.0.1:9334 · 免重启 Chrome · 无 webdriver 特征</span>
+              </div>
+              <div id="browser-bridge-body"></div>
             </div>
           </div>
 

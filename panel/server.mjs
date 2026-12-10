@@ -1502,7 +1502,17 @@ async function handleApi(req, res, pathname) {
         { name: "浏览器桥", port: BROWSER_BRIDGE_PORT, optional: true, reachable: browserBridge.reachable, latencyMs: browserBridge.latencyMs, detail: browserBridge.detail },
       ],
       toolProfile: (values.MCP_TOOL_PROFILE || "full").trim().toLowerCase() === "compact" ? "compact" : "full",
-      browserBridge: { port: BROWSER_BRIDGE_PORT, reachable: browserBridge.reachable, profiles: browserBridge.profiles },
+      browserBridge: {
+        port: BROWSER_BRIDGE_PORT,
+        reachable: browserBridge.reachable,
+        profiles: browserBridge.profiles,
+        detail: browserBridge.detail,
+        extensionDir: path.join(ROOT, "browser-bridge", "extension"),
+        serverDir: path.join(ROOT, "browser-bridge", "server"),
+        tokenFile: path.join(ROOT, "browser-bridge", "server", "bridge-token.txt"),
+        autoConfigReady: fs.existsSync(path.join(ROOT, "browser-bridge", "extension", "auto-config.json")),
+        tokenExists: fs.existsSync(path.join(ROOT, "browser-bridge", "server", "bridge-token.txt")),
+      },
       monitor: {
         checkedAt: new Date().toISOString(),
         tunnelPort: TUNNEL_METRICS_PORT,
