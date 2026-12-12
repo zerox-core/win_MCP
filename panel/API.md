@@ -6,6 +6,14 @@
 - 源码：`panel/`
 - 启动：随 `scripts/winmcp-daemon.mjs` 一起托管，双击桌面「启动 WinMCP 穿透」后自动打开
 
+### 手动检查上游更新
+
+「系统设置 → 上游仓库」调用 `POST /api/updates/check`，使用 JSON 空对象 `{}`。接口固定查询 `zerox-core/win_MCP` 的 `main` 分支，与当前检出的 HEAD 比较。仅在点击时联网，不下载提交对象，不修改本地分支、工作区或 Git 配置。未提交的文件不参与比较。
+
+成功时返回 `local`、`upstream` 短提交号、`checkedAt` 和 `state`。已同步、领先、落后、分叉分别为 `current`、`ahead`、`behind`、`diverged`，并提供两侧独有提交数。上游对象尚未获取为 `unseen`，无 Git 元数据为 `archive`，历史不完整为 `incomplete`。网络或 Git 不可用时返回 503 和简短错误信息。
+
+工具目录按需读取 `panel/public/catalog.json`。工具注册或参数变化后，运行 `npm run build` 和 `node scripts/panel-catalog.mjs` 重新生成，使用 `node scripts/panel-catalog.mjs --check` 校验，同时更新 `panel/public/tools.js` 中的中文说明。
+
 ---
 
 ## 一、约束（前端设计时必须知道）

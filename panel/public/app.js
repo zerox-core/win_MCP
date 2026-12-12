@@ -702,6 +702,8 @@ async function editClientNote(kind, id) {
 function renderGeminiAccounts(data) {
   const g = data.gemini;
   const host = el("gem-accounts");
+  if (host?.contains(document.activeElement) && document.activeElement.matches("input")) return;
+  const opened = el("gem-register")?.open ?? !g?.accounts?.length;
   if (!host || !g) return;
 
   const issuerLine = g.resourceUrl
@@ -721,23 +723,9 @@ function renderGeminiAccounts(data) {
           ? `<strong>${escapeHtml(label)}</strong> <span class="mono" style="color:var(--muted);font-size:11px;margin-left:4px;">${escapeHtml(a.clientId.slice(0, 8))}…</span>`
           : `<strong>未命名账号</strong> <span class="mono" style="color:var(--muted);font-size:11px;margin-left:4px;">${escapeHtml(a.clientId.slice(0, 14))}…</span>`;
         const regText = a.createdAt ? ` · 登记 ${formatShortDateTime(a.createdAt)}` : "";
-        let statusClass = "ok";
-        let statusText = "已授权活跃";
-        if (!a.inBridge) {
-          statusClass = "err";
-          statusText = "桥接缺失";
-        } else if (a.activeToken) {
-          statusClass = "ok";
-          statusText = "已授权活跃";
-        } else if (a.authorized) {
-          statusClass = "warn";
-          statusText = "令牌已过期";
-        } else {
-          statusClass = "";
-          statusText = "已注册 · 待授权";
-        }
+        const [statusClass, statusText] = dashboard.status(a);
         const activeMeta = a.lastActiveAt
-          ? `最近活跃 ${relativeTime(a.lastActiveAt)}（${formatShortDateTime(a.lastActiveAt)}）${a.authCount ? ` · ${a.authCount} 次令牌` : ""}`
+          ? `最近签发 ${relativeTime(a.lastActiveAt)}（${formatShortDateTime(a.lastActiveAt)}）${a.authCount ? ` · ${a.authCount} 次签发` : ""}`
           : "尚未在 Gemini 完成 PIN 授权";
         return `
         <tr>
@@ -764,7 +752,7 @@ function renderGeminiAccounts(data) {
     <div class="kv-grid" style="margin-bottom:10px;">${issuerLine}</div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>账号识别 / 客户端 ID</th><th>授权状态与活跃时间</th><th class="r">操作</th></tr></thead>
+        <thead><tr><th>账号与客户端 ID</th><th>授权状态与最近签发</th><th class="r">操作</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>
@@ -772,6 +760,7 @@ function renderGeminiAccounts(data) {
       <div class="warn-box" style="margin-top:10px;">
         桥接里还有 ${g.orphans.length} 个授权服务未登记的 client_id，应该删掉，否则它们永远授权失败。
       </div>` : ""}
+    <details class="fold" id="gem-register" ${opened?"open":""}><summary>${dashboard.icon("plus")}登记 Gemini 账号</summary>
     <div class="gem-form">
       <div class="field" style="margin-bottom:10px;">
         <label for="gem-note">账号备注（可选，保存到本机方便区分多账号）</label>
@@ -795,7 +784,7 @@ function renderGeminiAccounts(data) {
         <span class="card-meta">保存后授权服务与桥接自动热更新生效，无需重启通道。</span>
         <button type="button" class="btn-primary" id="gem-add" style="height:32px;font-size:12px;">添加 / 更新账号</button>
       </div>
-    </div>`;
+    </div></details>`;
 
   // Restore a draft that was being typed when the auto-refresh re-rendered.
   if (ui.geminiDraft) {
@@ -906,7 +895,8 @@ function renderBrowserBridge(data) {
   const tokenFile = bb.tokenFile || "F:\\win_MCP\\browser-bridge\\server\\bridge-token.txt";
   const startCmd = `cd ${serverDir} && node bridge-server.mjs`;
 
-  if (portMeta) portMeta.textContent = `127.0.0.1:${port} · 免重启 Chrome · 无 webdriver 特征`;
+  if (portMeta) portMeta.textContent = `127.0.0.1:${port} · ${bb.reachable?"中继运行中":"中继未连接"}`;
+  const opened = el("bridge-setup")?.open ?? !profiles.length;
   if (pill) {
     if (bb.reachable && profiles.length > 0) {
       pill.className = "pill-tag ok";
@@ -923,7 +913,7 @@ function renderBrowserBridge(data) {
   const profileHtml = profiles.length
     ? profiles.map((p) => {
         const label = p.email || p.profile || "Chrome Profile";
-        return `<span class="pill-tag ok">● ${escapeHtml(label)}</span>`;
+        return `<div class="profile-line">${dashboard.icon("panel-top")}<strong>${escapeHtml(label)}</strong><span class="state ok">已连接</span></div>`;
       }).join("")
     : `<span class="card-meta">${bb.reachable ? "当前还没有 Chrome 扩展连入，请按下方第 2 步在 Chrome 中加载扩展。" : "桥接服务尚未启动，如需让 AI 控制本机 Chrome，请按下方 3 步开启。"}</span>`;
 
@@ -932,10 +922,9 @@ function renderBrowserBridge(data) {
     : "点浏览器右上角扩展图标 → 打开下方 <code>bridge-token.txt</code> 复制 64 位 token 粘进 <strong>Bridge token</strong> → 点 <strong>Save &amp; connect</strong>，徽标变绿 <strong>ON</strong> 即连通。";
 
   host.innerHTML = `
-    <div class="bb-profiles-row">
-      <span class="kv-k" style="margin-right:8px;">已连浏览器</span>
-      <div class="chip-row" style="margin:0;">${profileHtml}</div>
-    </div>
+    <div class="profiles">${profileHtml}</div>
+    <div class="bridge-checks">${[["中继服务",bb.reachable],["扩展自动配置",bb.autoConfigReady],["本机配对令牌",bb.tokenExists]].map(([label,ready])=>`<div><span class="${ready?"ok":"warn"}">${dashboard.icon(ready?"circle-check":"clock-3")}</span>${label}<small>${ready?"已就绪":"待检查"}</small></div>`).join("")}</div>
+    <details id="bridge-setup" class="fold" ${opened?"open":""}><summary>${dashboard.icon("plug")}安装与配对信息</summary>
     <div class="bb-steps-grid">
       <div class="bb-step">
         <div class="bb-step-head">
@@ -977,7 +966,7 @@ function renderBrowserBridge(data) {
         </div>
         <p style="margin-top:6px;">只有开启了 <strong>Owner（机主）权限</strong> 的客户端才能调用 <code>browser_control</code>；多个 Chrome 窗口/账号共用同一 token。</p>
       </div>
-    </div>`;
+    </div></details>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -985,6 +974,7 @@ function renderBrowserBridge(data) {
 // ---------------------------------------------------------------------------
 
 function renderWizard() {
+  if (!el("advanced-guide").open || document.activeElement?.id==="wiz-host-inp") return;
   const hostVal = currentHost().trim();
   const gwOk = Boolean(hostVal);
   const services = ui.lastState?.services || [];
@@ -1001,7 +991,7 @@ function renderWizard() {
     { id: 3, title: "4. 验收连通", done: gwOk && coreOk && keyOk },
   ];
 
-  el("wiz-progress").textContent = `步骤 ${ui.wizStep + 1} / 4 · 已就绪 ${steps.filter((x) => x.done).length}/4`;
+  el("wiz-progress").textContent = `步骤 ${ui.wizStep + 1} / 4`;
   el("wiz-steps").innerHTML = steps.map((st) => `
     <button type="button" class="wiz-step ${ui.wizStep === st.id ? "active" : ""} ${st.done ? "done" : ""}" data-wstep="${st.id}">
       <span class="wiz-num">${st.done ? "✓" : st.id + 1}</span>
@@ -1702,11 +1692,12 @@ async function refresh(forceConfig = false) {
     if (ui.hostOverride === null) {
       el("inp-host").value = data.connection?.publicHost || "";
     }
+    dashboard.render(data);
     renderOverview(data);
     renderPrompt();
-    renderGeminiAccounts(data);
+    if(ui.tab==="clients") renderGeminiAccounts(data);
     renderGeminiPinGuide(data);
-    renderBrowserBridge(data);
+    if(ui.tab==="browser") renderBrowserBridge(data);
     renderCapabilities(data);
     renderConfig(data, forceConfig);
     renderPermissions(data);
@@ -1714,20 +1705,16 @@ async function refresh(forceConfig = false) {
     renderWizard();
     el("gem-count").textContent = `${data.gemini?.accounts?.length ?? 0} 个账号`;
   } catch {
+    el("offline").hidden = false;
+    el("local-label").textContent = "面板离线";
+    el("local-label").className = "err";
     el("sys-chip").className = "status-chip bad";
     el("sys-text").textContent = "面板离线";
   }
 }
 
 function switchTab(tabName) {
-  ui.tab = tabName;
-  document.querySelectorAll("[data-tab]").forEach((b) => {
-    const on = b.dataset.tab === tabName;
-    b.classList.toggle("active", on);
-    b.setAttribute("aria-selected", String(on));
-  });
-  document.querySelectorAll("[data-pane]").forEach((p) => { p.hidden = p.dataset.pane !== tabName; });
-  if (tabName === "overview") drawWave();
+  dashboard.route(tabName);
 }
 
 function setHub(hub) {
@@ -1932,6 +1919,7 @@ el("theme-btn").addEventListener("click", () => {
 });
 
 el("gem-pin-jump")?.addEventListener("click", () => {
+  el("pin-disclosure").open = true;
   const input = el("gem-pin");
   if (!input) return;
   input.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -1973,6 +1961,9 @@ el("m-ok").addEventListener("click", async () => {
 el("modal-bg").addEventListener("click", (e) => { if (e.target === e.currentTarget) closeConfirm(); });
 window.addEventListener("resize", drawWave);
 
+dashboard.init();
 refresh(true);
-setInterval(() => refresh(false), 4000);
+el("advanced-guide").addEventListener("toggle",()=>{if(ui.lastState)renderWizard();});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh(false);});
+setInterval(() => { if (!document.hidden) refresh(false); }, 4000);
 setHub(ui.hub);

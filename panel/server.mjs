@@ -24,6 +24,8 @@
  */
 
 import http from "node:http";
+import { tokenStats, executionSummary, localRecords } from "./monitor.mjs";
+import { checkUpstream } from "./updates.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,8 +50,6 @@ const AS_ENV_FILE = path.join(OAUTH_DIR, ".env.oauth-as-prod");
 const BRIDGE_ENV_FILE = path.join(OAUTH_DIR, ".env.oauth-bridge-prod");
 const OAUTH_TOKENS_FILE = path.join(OAUTH_DIR, "data", "tokens.json");
 const GEMINI_META_FILE = path.join(OAUTH_DIR, "data", "gemini-meta.json");
-const OAUTH_ACCESS_TTL_S = 900;
-const OAUTH_REFRESH_TTL_S = 30 * 24 * 60 * 60;
 
 // ---------------------------------------------------------------------------
 // Editable schema
@@ -788,38 +788,8 @@ function writeGeminiMeta(meta) {
 }
 
 function readGeminiTokenStats() {
-  const stats = {};
-  let parsed;
-  try {
-    parsed = JSON.parse(fs.readFileSync(OAUTH_TOKENS_FILE, "utf8"));
-  } catch {
-    return stats;
-  }
-  const nowSec = Math.floor(Date.now() / 1000);
-  const touch = (clientId, exp, ttl, revoked, isAccess) => {
-    if (!clientId || !Number.isFinite(exp)) return;
-    const entry = (stats[clientId] ??= {
-      authorized: true,
-      activeToken: false,
-      firstSec: Infinity,
-      lastSec: 0,
-      accessCount: 0,
-      refreshCount: 0,
-    });
-    if (isAccess) entry.accessCount += 1;
-    else entry.refreshCount += 1;
-    if (!revoked && exp > nowSec) entry.activeToken = true;
-    const issuedSec = Math.max(0, exp - ttl);
-    if (issuedSec > 0 && issuedSec < entry.firstSec) entry.firstSec = issuedSec;
-    if (issuedSec > entry.lastSec) entry.lastSec = issuedSec;
-  };
-  for (const rec of Object.values(parsed?.access ?? {})) {
-    touch(rec?.client_id, Number(rec?.exp), OAUTH_ACCESS_TTL_S, Boolean(rec?.revoked), true);
-  }
-  for (const rec of Object.values(parsed?.refresh ?? {})) {
-    touch(rec?.client_id, Number(rec?.exp), OAUTH_REFRESH_TTL_S, Boolean(rec?.revoked), false);
-  }
-  return stats;
+  try { return tokenStats(JSON.parse(fs.readFileSync(OAUTH_TOKENS_FILE, "utf8"))); }
+  catch (err) { return err.code === "ENOENT" ? new Map() : null; }
 }
 
 function readGeminiAccounts() {
@@ -855,7 +825,7 @@ function readGeminiAccounts() {
 
   const accounts = pairs.map((pair) => {
     const m = meta[pair.clientId] ?? {};
-    const st = tokenStats[pair.clientId] ?? null;
+    const st = tokenStats?.get(pair.clientId);
     const firstAuthAt = st && Number.isFinite(st.firstSec) ? new Date(st.firstSec * 1000).toISOString() : null;
     const lastActiveAt = st && st.lastSec > 0 ? new Date(st.lastSec * 1000).toISOString() : null;
     return {
@@ -871,6 +841,11 @@ function readGeminiAccounts() {
       createdAt: typeof m.createdAt === "string" && m.createdAt ? m.createdAt : firstAuthAt,
       authorized: Boolean(st?.authorized),
       activeToken: Boolean(st?.activeToken),
+      statsAvailable: tokenStats !== null,
+      refreshValid: Boolean(st?.refreshValid),
+      accessExpiresAt: st?.accessExpiresAt ?? null,
+      refreshExpiresAt: st?.refreshExpiresAt ?? null,
+      issuedAt: st?.issuedAt ?? [],
       firstAuthAt,
       lastActiveAt,
       authCount: st ? (st.accessCount || st.refreshCount || 0) : 0,
@@ -1447,7 +1422,14 @@ function jsonContentType(req) {
   return /^application\/json\b/i.test(String(req.headers["content-type"] ?? ""));
 }
 
+let pendingUpdateCheck;
 async function handleApi(req, res, pathname) {
+  if (pathname === "/api/updates/check" && req.method === "POST") {
+    pendingUpdateCheck ??= checkUpstream(ROOT).finally(() => { pendingUpdateCheck = null; });
+    const result = await pendingUpdateCheck;
+    sendJson(res, result.ok ? 200 : 503, result);
+    return true;
+  }
   if (pathname === "/api/state") {
     const { values } = readEnvFile();
     // Keys that only matter under a particular AUTH_MODE. Showing "PIN 未设置" as
@@ -1514,6 +1496,8 @@ async function handleApi(req, res, pathname) {
         tokenExists: fs.existsSync(path.join(ROOT, "browser-bridge", "server", "bridge-token.txt")),
       },
       monitor: {
+        executions: executionSummary(ROOT),
+        records: localRecords(approvalDataDir()),
         checkedAt: new Date().toISOString(),
         tunnelPort: TUNNEL_METRICS_PORT,
         tunnelReachable: tunnel.ok,
