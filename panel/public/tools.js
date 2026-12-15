@@ -49,6 +49,7 @@ const toolLibrary = (() => {
     "浏览器与传输":{
       browser_control:"控制 Chrome|通过浏览器桥查询窗口、管理标签、浏览网页、交互和截图。",
       web_fetch:"读取网页|获取指定网址的内容，支持设置格式与超时。",
+      transfer_capabilities:"传输能力查询|只读查看上传权限、文件大小上限和分块限制。",
       manage_binary_artifact:"二进制文件传输|分块上传或从 HTTPS 导入，校验后写入授权目录。",
       manage_text_transfer:"大文本传输|创建写入会话、追加分块、检查进度并提交。"
     },
