@@ -184,6 +184,12 @@ const dashboard = (() => {
     if(ui.tab==="overview") renderChart();
   }
   async function checkUpdates() {
+    const channel = el("update-channel");
+    const stable = channel.value === "stable";
+    channel.disabled = true;
+    el("rollback-update").hidden = true;
+    el("release-link").href = "https://github.com/zerox-core/win_MCP/" + (stable ? "releases/latest" : "commits/main/");
+    el("release-link").firstChild.textContent = stable ? "发布说明 " : "main 提交记录 ";
     const btn = el("check-updates");
     const [status, meta] = el("update-status").children;
     btn.disabled = true;
@@ -194,13 +200,26 @@ const dashboard = (() => {
     meta.textContent = "";
     try {
       const response = await fetch("/api/updates/check", {
-        method:"POST", headers:{"Content-Type":"application/json"}, body:"{}",
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({channel:channel.value}),
         signal:AbortSignal.timeout(35000)
       });
       const data = await response.json();
+      if (stable && data.previous) {
+        el("rollback-update").hidden = false;
+        el("rollback-update").textContent = "回滚至 " + data.previous;
+      }
       if (!response.ok || !data.ok) {
         status.className = "warn";
+        if (stable && data.local) meta.textContent = "当前 " + data.local;
         status.textContent = data.error || "暂时无法检查更新";
+        return;
+      }
+      if (stable) {
+        status.textContent = ({current:"已是最新正式版",ahead:"当前版本高于最新正式版",behind:"发现新版本",unavailable:"新版尚无可校验的 Windows 运行包"})[data.state];
+        status.className = data.state === "current" ? "ok" : "warn";
+        meta.textContent = "当前 " + data.local + " · 最新 " + data.target +
+          (data.state==="behind" ? " · "+(data.bytes/1048576).toFixed(1)+" MB" : "");
+        el("preview-update").hidden = data.state !== "behind";
         return;
       }
       const messages = {
@@ -221,11 +240,13 @@ const dashboard = (() => {
       status.textContent = "检查失败，请检查面板连接后重试。";
     } finally {
       btn.disabled = false;
+      channel.disabled = false;
       btn.lastElementChild.textContent = "检查更新";
     }
   }
   function init() {
     upgradePanel.init();
+    el("update-channel").onchange = checkUpdates;
     el("check-updates").onclick = checkUpdates;
     el("routes").innerHTML=Object.entries(routes).map(([id,[label,symbol]])=>
       `${["tools","caps"].includes(id)?"<hr>":""}<button data-route="${id}">${icon(symbol)}${label}</button>`).join("");

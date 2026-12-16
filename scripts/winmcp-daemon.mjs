@@ -45,7 +45,9 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-const ROOT = resolve(import.meta.dirname, '..');
+import { selection, slot } from '../panel/releases.mjs';
+const HOME = resolve(import.meta.dirname, '..');
+const ROOT = process.argv[2] === '--data-root' && process.argv[3] ? resolve(process.argv[3]) : HOME;
 const LOG_DIR = join(ROOT, 'logs');
 const LOCK = join(LOG_DIR, 'winmcp-daemon.lock');
 const RELOAD_REQUEST = join(LOG_DIR, 'panel-reload.request');
@@ -184,7 +186,7 @@ const CHILDREN = [
     name: 'panel',
     label: 'control panel',
     port: Number(process.env.PANEL_PORT || 3101),
-    required: existsSync(join(ROOT, 'panel', 'server.mjs')),
+    required: existsSync(join(HOME, 'panel', 'server.mjs')),
     command: process.execPath,
     args: ['panel/server.mjs'],
     cwd: ROOT,
@@ -357,9 +359,23 @@ function openLog(name) {
 
 function spawnChild(child) {
   const fd = openLog(child.name);
-  const proc = spawn(child.command, child.args, {
+  const managed = ['win-mcp','panel','auth','bridge'].includes(child.name);
+  const code = managed ? slot(HOME, selection(HOME).current) : ROOT;
+  const args = [...child.args];
+  const env = child.env();
+  if (managed) {
+    const dir = ['auth','bridge'].includes(child.name) ? join(code,'oauth-prod') : code;
+    args[args.length-1] = join(dir,args.at(-1));
+    if (child.name === 'panel') {
+      env.WINMCP_RUNTIME_HOME = HOME;
+      env.WINMCP_DATA_ROOT = ROOT;
+    }
+    if (child.name === 'win-mcp' && !env.DEV_ENV_CATALOG_PATH)
+      env.DEV_ENV_CATALOG_PATH = join(code,'config','development-package-catalog.json');
+  }
+  const proc = spawn(managed && existsSync(join(code,'node.exe')) ? join(code,'node.exe') : child.command, args, {
     cwd: child.cwd,
-    env: child.env(),
+    env,
     stdio: ['ignore', fd, fd],
     windowsHide: true,
   });
@@ -430,8 +446,11 @@ async function healthTick() {
     if (existsSync(RELOAD_REQUEST)) {
       say('Panel requested service reload');
       try {
+        const panelRequest = join(LOG_DIR, 'runtime-panel.request');
+        const reloadPanel = existsSync(panelRequest);
+        if (reloadPanel) unlinkSync(panelRequest);
         for (const child of CHILDREN) {
-          if (!child.required || child.name === 'panel' || child.name === 'tunnel') continue;
+          if (!child.required || (child.name === 'panel' && !reloadPanel) || child.name === 'tunnel') continue;
           await stopChild(child.name);
           if (!shuttingDown) spawnChild(child);
         }
@@ -508,7 +527,7 @@ async function main() {
     process.exit(0);
   }
   say('=== winmcp daemon start ===');
-  await takeover();
+  if (ROOT === HOME) await takeover();
   for (const child of CHILDREN) {
     if (!child.required) {
       say(`${child.name}: env file missing, not managed`);

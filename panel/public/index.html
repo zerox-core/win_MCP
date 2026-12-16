@@ -280,12 +280,14 @@
       <section class="pane" data-pane="cfg" hidden>
         <section class="upstream-check" aria-label="上游仓库">
           <div>
-            <h2>上游仓库</h2>
-            <a href="https://github.com/zerox-core/win_MCP/commits/main/" target="_blank" rel="noopener noreferrer">zerox-core/win_MCP · main <span data-icon="arrow-up-right"></span></a>
+            <h2>系统更新</h2>
+            <a id="release-link" href="https://github.com/zerox-core/win_MCP/releases/latest" target="_blank" rel="noopener noreferrer">发布说明 <span data-icon="arrow-up-right"></span></a>
           </div>
+          <select id="update-channel" aria-label="更新渠道"><option value="stable">正式版</option><option value="git">Git 开发版</option></select>
           <div id="update-status" role="status"><span>尚未检查</span><small></small></div>
           <button type="button" id="check-updates" class="btn-sm"><span data-icon="refresh-cw"></span><span>检查更新</span></button>
           <button type="button" id="preview-update" class="primary-action" hidden>查看更新</button>
+          <button type="button" id="rollback-update" class="btn-sm" hidden>回滚版本</button>
         </section>
         <section id="update-job" hidden role="status">
           <strong></strong><progress max="7"></progress><small></small>
@@ -295,7 +297,7 @@
           <h2 id="upgrade-title">更新并重启 WinMCP</h2>
           <p id="upgrade-summary"></p>
           <ol id="upgrade-commits"></ol>
-          <p>将安装依赖并构建新版，保留本地配置和旧版本。重启会中断正在执行的工具和浏览器连接，请先结束重要任务。</p>
+          <p>保留本地配置和旧版本。重启会中断前台工具和浏览器连接，请先结束重要任务。</p>
           <div><button class="btn-sm" type="button" id="upgrade-cancel">取消</button>
           <button class="primary-action" type="button" id="upgrade-apply">确认更新并重启</button></div>
         </dialog>

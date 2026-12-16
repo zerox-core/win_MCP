@@ -1,6 +1,6 @@
 {
   "name": "win-mcp",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Expose local filesystem to Feishu Aily AI assistant via MCP Streamable HTTP — secure, authenticated, and ngrok-ready",
   "type": "module",
   "main": "dist/index.js",
@@ -9,6 +9,7 @@
   },
   "scripts": {
     "build": "tsc",
+    "package:windows": "node scripts/package-windows.mjs",
     "start": "node --env-file=.env dist/index.js",
     "dev": "tsx watch src/index.ts",
     "typecheck": "tsc --noEmit",

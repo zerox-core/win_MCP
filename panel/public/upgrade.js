@@ -24,6 +24,8 @@ const upgradePanel = (() => {
     reload.hidden=job.phase!=="done";
     running=!!job.running;
     el("check-updates").disabled=running;
+    el("rollback-update").disabled=running;
+    el("update-channel").disabled=running;
     if(running)el("preview-update").hidden=true;
     if(running) schedule();
   }
@@ -46,18 +48,26 @@ const upgradePanel = (() => {
     const preview=el("preview-update"),modal=el("upgrade-confirm");
     el("update-job").querySelector("button").onclick=()=>location.reload();
     el("upgrade-cancel").onclick=()=>modal.close();
-    preview.onclick=async()=>{
+    preview.onclick=()=>prepare(false);
+    el("rollback-update").onclick=()=>prepare(true);
+    async function prepare(rollback){
+      el("update-channel").disabled=el("rollback-update").disabled=true;
       preview.disabled=el("check-updates").disabled=true;
       preview.textContent="正在获取变更…";
       try {
-        ({plan}=await api("preview",{}));
-        el("upgrade-summary").textContent=plan.local.slice(0,8)+" → "+plan.target.slice(0,8)+"\n"+plan.behind+" 个提交，涉及 "+plan.files+" 个文件"+(plan.behind>12?"，显示最近 12 个提交":"");
-        el("upgrade-commits").replaceChildren(...plan.commits.map(text=>{
+        ({plan}=await api("preview",{channel:el("update-channel").value,rollback}));
+        el("upgrade-title").textContent=rollback?"回滚并重启 WinMCP":"更新并重启 WinMCP";
+        el("upgrade-apply").textContent=rollback?"确认回滚并重启":"确认更新并重启";
+        const stable=plan.channel==="stable";
+        el("upgrade-summary").textContent=stable ? plan.local+" → "+plan.target+(rollback?"":" · "+(plan.bytes/1048576).toFixed(1)+" MB") :
+          plan.local.slice(0,8)+" → "+plan.target.slice(0,8)+"\n"+plan.behind+" 个提交，涉及 "+plan.files+" 个文件"+(plan.behind>12?"，显示最近 12 个提交":"");
+        const items=stable?plan.notes.split(/\r?\n/).filter(Boolean):plan.commits;
+        el("upgrade-commits").replaceChildren(...items.map(text=>{
           const item=document.createElement("li");item.textContent=text;return item;
         }));
         modal.showModal();
       }catch(e){show({phase:"failed",message:e.message});}
-      finally{preview.disabled=false;el("check-updates").disabled=running;preview.textContent="查看更新";}
+      finally{preview.disabled=false;el("update-channel").disabled=el("rollback-update").disabled=el("check-updates").disabled=running;preview.textContent="查看更新";}
     };
     el("upgrade-apply").onclick=async()=>{
       modal.close();

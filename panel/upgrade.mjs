@@ -12,7 +12,8 @@ function requireState(value, message) {
   if (!value) throw new UpgradeError(message);
 }
 
-export const updateDir = root => path.join(root, ".git", "winmcp-updates");
+export const updateDir = root => path.join(root, process.env.WINMCP_RUNTIME_HOME && process.env.WINMCP_RUNTIME_HOME !== root ||
+  !fs.lstatSync(path.join(root,".git"),{throwIfNoEntry:false})?.isDirectory() ? "logs" : ".git", "winmcp-updates");
 const statusFile = root => path.join(updateDir(root), "status.json");
 export function readStatus(root) {
   try {

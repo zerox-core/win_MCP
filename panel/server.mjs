@@ -34,7 +34,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(HERE, "..");
+import { info, latest, packagePlan } from "./releases.mjs";
+const HOME = process.env.WINMCP_RUNTIME_HOME || path.resolve(HERE, "..");
+const ROOT = process.env.WINMCP_DATA_ROOT || path.resolve(HERE, "..");
 const ENV_FILE = path.join(ROOT, ".env");
 const PUBLIC_DIR = path.join(HERE, "public");
 const PORT = Number(process.env.PANEL_PORT || 3101);
@@ -1451,7 +1453,11 @@ async function handleUpgrade(req, res, pathname) {
     if (pathname.endsWith("/preview")) {
       planning = true;
       upgradePlan = null;
-      const plan = await preview(ROOT);
+      const request = await readJsonBody(req,1024);
+      const stable = request?.channel === "stable";
+      if (stable && !process.env.WINMCP_RUNTIME_HOME) throw new UpgradeError("请先重启新版守护进程。");
+      if (!stable && (HOME!==ROOT || info(HOME).active!=="base")) throw new UpgradeError("当前由运行包管理，请在独立的 Git 安装中更新开发版。");
+      const plan = stable ? await packagePlan(HOME,request.rollback===true) : await preview(ROOT);
       upgradePlan = {...plan,id:randomUUID(),expires:Date.now()+600000};
       return reply(200,{ok:true,plan:upgradePlan});
     }
@@ -1488,6 +1494,12 @@ async function handleApi(req, res, pathname) {
     return true;
   }
   if (pathname === "/api/updates/check" && req.method === "POST") {
+    const body = await readJsonBody(req,1024);
+    if (body?.channel === "stable") {
+      try { sendJson(res,200,await latest(HOME)); }
+      catch { sendJson(res,503,{ok:false,...info(HOME),error:"无法获取 GitHub 正式版，请检查网络后重试。"}); }
+      return true;
+    }
     pendingUpdateCheck ??= checkUpstream(ROOT).finally(() => { pendingUpdateCheck = null; });
     const result = await pendingUpdateCheck;
     sendJson(res, result.ok ? 200 : 503, result);
@@ -2245,7 +2257,8 @@ const server = http.createServer(async (req, res) => {
     // Liveness lives outside /api on purpose: the supervisor polls /health on
     // every child it manages, so it must not sit behind the API prefix.
     if (url.pathname === "/health") {
-      sendJson(res, 200, { ok: true, service: "winmcp-panel", status: "ok", pid:process.pid });
+      sendJson(res, 200, { ok: true, service: "winmcp-panel", status: "ok", pid:process.pid,
+        version:fs.existsSync(path.join(HERE,"../package.json")) ? JSON.parse(fs.readFileSync(path.join(HERE,"../package.json"),"utf8")).version : null });
       return;
     }
     // Origin is checked on EVERY /api request, not just writes. A cross-origin

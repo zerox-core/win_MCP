@@ -206,6 +206,10 @@
 }
 .upstream-check{display:flex;align-items:center;gap:16px 32px;flex-wrap:wrap;padding:0 0 20px;border-bottom:1px solid var(--line);margin-bottom:20px}
 .upstream-check h2{font-size:18px;font-weight:600;margin:0 0 3px}
+#update-channel{font:inherit;font-size:14px;color:inherit;background:transparent;border:1px solid var(--line);border-radius:6px;padding:7px 10px;max-width:100%}
+#update-channel option{color:CanvasText;background:Canvas}
+#upgrade-commits{overflow-wrap:anywhere;max-height:40vh;overflow:auto}
+.upstream-check{flex-wrap:wrap}
 .upstream-check a{color:var(--blue);font-size:13px;text-decoration:none}
 .upstream-check a:hover{text-decoration:underline}
 .upstream-check a .glyph{width:15px;height:15px}

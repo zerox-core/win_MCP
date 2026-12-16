@@ -111,3 +111,16 @@ jobs:
 
       - name: Whitespace check
         run: git diff --check
+
+      - name: Build and smoke-test Windows x64 package
+        shell: pwsh
+        run: |
+          npm run package:windows
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/smoke-package.mjs
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winmcp-win-x64
+          path: release-out/WinMCP-*.zip*
+          if-no-files-found: error
