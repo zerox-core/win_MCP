@@ -890,38 +890,46 @@ function renderBrowserBridge(data) {
   const bb = data.browserBridge || {};
   const port = bb.port || 9334;
   const profiles = Array.isArray(bb.profiles) ? bb.profiles : [];
-  const extDir = bb.extensionDir || "F:\\win_MCP\\browser-bridge\\extension";
-  const serverDir = bb.serverDir || "F:\\win_MCP\\browser-bridge\\server";
-  const tokenFile = bb.tokenFile || "F:\\win_MCP\\browser-bridge\\server\\bridge-token.txt";
-  const startCmd = `cd ${serverDir} && node bridge-server.mjs`;
-
+  const extDir = bb.extensionDir || "";
+  const tokenFile = bb.tokenFile || "";
+  const reload = profiles.some(p => p.reloadRequired);
+  const unknown = profiles.some(p => p.versionMatch == null);
   if (portMeta) portMeta.textContent = `127.0.0.1:${port} · ${bb.reachable?"中继运行中":"中继未连接"}`;
   const opened = el("bridge-setup")?.open ?? !profiles.length;
   if (pill) {
     if (bb.reachable && profiles.length > 0) {
       pill.className = "pill-tag ok";
-      pill.textContent = `已连接 ${profiles.length} 个 Chrome`;
+      pill.textContent = `已连接 ${profiles.length} 个 Chrome 配置`;
     } else if (bb.reachable) {
       pill.className = "pill-tag warn";
       pill.textContent = "桥接在线 · 等待扩展连接";
     } else {
       pill.className = "pill-tag";
-      pill.textContent = "桥接未启动（可选）";
+      pill.textContent = "桥接未连接";
     }
   }
 
   const profileHtml = profiles.length
     ? profiles.map((p) => {
         const label = p.email || p.profile || "Chrome Profile";
-        return `<div class="profile-line">${dashboard.icon("panel-top")}<strong>${escapeHtml(label)}</strong><span class="state ok">已连接</span></div>`;
+        const state = p.controlPaused ? "已暂停" : p.attachedTabId != null ? "控制中"
+          : p.controlPaused === false ? "空闲" : "控制状态未知";
+        const version = p.version ? "v" + p.version : "未上报版本";
+        const sync = p.reloadRequired ? "版本不一致，请重新加载" : p.versionMatch ? "版本一致" : "版本待核对";
+        return `<div class="profile-line">${dashboard.icon("panel-top")}<strong>${escapeHtml(label)}</strong>
+          <span class="card-meta">Chrome · ${escapeHtml(version)}</span>
+          <span class="pill-tag ${p.versionMatch ? "ok" : "warn"}">${sync}</span>
+          <span class="state ${p.controlPaused ? "warn" : "ok"}">已连接 · ${state}</span></div>`;
       }).join("")
-    : `<span class="card-meta">${bb.reachable ? "当前还没有 Chrome 扩展连入，请按下方第 2 步在 Chrome 中加载扩展。" : "桥接服务尚未启动，如需让 AI 控制本机 Chrome，请按下方 3 步开启。"}</span>`;
-
-  const pairNote = bb.autoConfigReady
-    ? "本机扩展目录已内置 <code>auto-config.json</code>，加载后通常会自动连上并亮绿标 <strong>ON</strong>；若未自动连上，点扩展图标粘贴 <code>bridge-token.txt</code> 内容并点 <strong>Save &amp; connect</strong>。"
-    : "点浏览器右上角扩展图标 → 打开下方 <code>bridge-token.txt</code> 复制 64 位 token 粘进 <strong>Bridge token</strong> → 点 <strong>Save &amp; connect</strong>，徽标变绿 <strong>ON</strong> 即连通。";
-
+    : `<span class="card-meta">${bb.reachable ? "暂无已连接的配置，请在各 Chrome 配置中加载扩展。" : "桥接未连接，请检查 WinMCP 服务和日志。"}</span>`;
+  const pairNote = bb.autoConfigReady ? "加载后通常会自动连接，无需重新配对。" : "如果未自动连接，请核对本机配对设置。";
   host.innerHTML = `
+    <div class="bb-summary">
+      <strong>运行包内置扩展 · ${bb.bundledVersion ? "v" + escapeHtml(bb.bundledVersion) : "未检测到"}</strong>
+      <span class="card-meta">已连接 ${profiles.length} 个 Chrome 配置</span>
+      <button type="button" id="bb-open-dir" class="btn-sm" ${bb.extensionReady ? "" : "disabled"}>打开插件目录</button>
+    </div>
+    ${reload || unknown ? '<p class="card-meta">' + (reload ? "版本不一致，请在对应配置的 chrome://extensions 重新加载扩展。" : "旧版扩展可能不报告版本，请在 chrome://extensions 核对并重新加载。") + '</p>' : ""}
     <div class="profiles">${profileHtml}</div>
     <div class="bridge-checks">${[["中继服务",bb.reachable],["扩展自动配置",bb.autoConfigReady],["本机配对令牌",bb.tokenExists]].map(([label,ready])=>`<div><span class="${ready?"ok":"warn"}">${dashboard.icon(ready?"circle-check":"clock-3")}</span>${label}<small>${ready?"已就绪":"待检查"}</small></div>`).join("")}</div>
     <details id="bridge-setup" class="fold" ${opened?"open":""}><summary>${dashboard.icon("plug")}安装与配对信息</summary>
@@ -931,11 +939,7 @@ function renderBrowserBridge(data) {
           <strong>1. 启动桥接中继</strong>
           <span class="pill-tag ${bb.reachable ? "ok" : ""}">${bb.reachable ? "已运行" : "待启动"}</span>
         </div>
-        <p>首次运行会自动生成 <code>bridge-token.txt</code>（64 位本机钥匙，切勿外传）。若已随守护进程启动则无需手动执行。</p>
-        <div class="bb-code-row">
-          <code class="mono">${escapeHtml(startCmd)}</code>
-          <button type="button" class="btn-sm" data-copy-text="${escapeHtml(startCmd)}">复制命令</button>
-        </div>
+        <p>通过 WinMCP 启动器运行，桥接服务随守护进程启动。运行包无需安装 Node.js。若未连接，请检查端口和守护进程日志。</p>
       </div>
 
       <div class="bb-step">
@@ -959,14 +963,29 @@ function renderBrowserBridge(data) {
           <strong>3. 配对令牌与权限</strong>
           <span class="pill-tag ${bb.autoConfigReady ? "ok" : ""}">${bb.autoConfigReady ? "已自动预配" : "需粘贴 Token"}</span>
         </div>
-        <p>${pairNote}</p>
+        <p>${pairNote} 若需手动配对，在扩展弹窗中填写本机 Bridge token 并保存，切勿外传。</p>
+        ${tokenFile ? `
         <div class="bb-code-row">
           <code class="mono">${escapeHtml(tokenFile)}</code>
           <button type="button" class="btn-sm" data-copy-text="${escapeHtml(tokenFile)}">复制路径</button>
         </div>
+        ` : ""}
         <p style="margin-top:6px;">只有开启了 <strong>Owner（机主）权限</strong> 的客户端才能调用 <code>browser_control</code>；多个 Chrome 窗口/账号共用同一 token。</p>
       </div>
+      <div class="bb-step">
+        <div class="bb-step-head"><strong>升级与回滚</strong></div>
+        <p>先结束控制任务。在每个 Chrome 配置的 <code>chrome://extensions</code> 中重新加载扩展，确认版本一致。若此前加载的是其他目录，先停用旧副本，再按第 2 步加载这里的固定目录。以后无需重新选目录。</p>
+      </div>
     </div></details>`;
+  const open = el("bb-open-dir");
+  if (open) open.onclick = async () => {
+    try {
+      const response = await fetch("/api/browser/open-extension", {
+        method: "POST", headers: { "content-type": "application/json" }, body: "{}"
+      });
+      if (!response.ok) throw new Error();
+    } catch { toast("无法打开插件目录，请展开安装信息复制目录。"); }
+  };
 }
 
 // ---------------------------------------------------------------------------

@@ -466,6 +466,17 @@ export function createServer(settings) {
   }
 
   async function handleMcp(req, res) {
+    const started = Date.now();
+    let stage = "authorization";
+    let rpc = "other";
+    // Only fixed labels. Never log request bodies, identifiers or headers.
+    if (isMain) res.once("close", () => {
+      console.log(JSON.stringify({
+        time: new Date().toISOString(), stage, rpc,
+        status: res.writableFinished ? res.statusCode : "disconnected",
+        elapsedMs: Date.now() - started,
+      }));
+    });
     res.setHeader("Cache-Control", "no-store");
     const authorization = req.headers.authorization;
     if (!authorization) return challenge(res, 401, true);
@@ -488,6 +499,7 @@ export function createServer(settings) {
     if (tokenStatus !== 200) return challenge(res, tokenStatus);
 
     // Token is valid: proxy to the production WinMCP server.
+    stage = "request";
     let body = null;
     const hasBody = !["GET", "HEAD", "DELETE"].includes(req.method);
     try {
@@ -515,6 +527,9 @@ export function createServer(settings) {
       forwardBody = withElicitationCapability(body);
     }
     const forwarded = forwardBody && parseForwardedMethod(forwardBody);
+    if (["initialize", "notifications/initialized", "tools/list", "tools/call", "ping"].includes(forwarded?.method)) {
+      rpc = forwarded.method;
+    }
     const toolCall = forwarded?.method === "tools/call" && JSON.parse(forwardBody.toString("utf8"));
     const callParams = toolCall?.params;
     if (callParams && typeof callParams === "object" &&
@@ -597,6 +612,7 @@ export function createServer(settings) {
     if (pending) return sendApprovalStatus(pending);
     let upstream;
     try {
+      stage = "upstream";
       upstream = await forward(forwardBody);
     } catch (err) {
       if (err?.name === "TimeoutError" || err?.name === "AbortError") {
@@ -670,7 +686,7 @@ export function createServer(settings) {
         return;
       }
       if (p === "/mcp") {
-        return handleMcp(req, res);
+        return await handleMcp(req, res);
       }
       return sendJson(res, 404, { error: "not_found" });
     } catch {

@@ -69,7 +69,9 @@
 #gem-pin-form{width:min(620px,100%);padding-bottom:14px}
 #gem-pin-form .pin-box-desc{font-size:13px}
 #browser-bridge-body .profiles{margin-top:24px;background:var(--panel);border:1px solid var(--line);padding:0 18px}
-.profile-line{min-height:64px;gap:14px;overflow-wrap:anywhere}
+.profile-line{min-height:64px;gap:14px;overflow-wrap:anywhere;flex-wrap:wrap;padding:10px 0}
+#browser-bridge-body .bb-summary{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px}
+#browser-bridge-body .bb-summary button{margin-left:auto}
 .profile-line+.profile-line{border-top:1px solid var(--line)}
 .profile-line strong{font-weight:500}
 .profile-line .state{margin-left:auto;white-space:nowrap}

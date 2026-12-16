@@ -141,6 +141,9 @@ function serverEnv() {
   return env;
 }
 
+const browserPort = () => Number(parseEnvFile(join(ROOT, '.env')).BROWSER_BRIDGE_PORT || process.env.BROWSER_BRIDGE_PORT || 9334);
+const hasBrowser = () => existsSync(join(slot(HOME, selection(HOME).current), 'browser-bridge', 'server', 'bridge-server.mjs'));
+
 const CHILDREN = [
   {
     name: 'win-mcp',
@@ -199,15 +202,19 @@ const CHILDREN = [
     // cleanly on installs that do not include the optional browser extension.
     name: 'browser-bridge',
     label: 'browser control bridge',
-    port: Number(parseEnvFile(join(ROOT, '.env')).BROWSER_BRIDGE_PORT || 9334),
-    required: existsSync(join(ROOT, 'browser-bridge', 'server', 'bridge-server.mjs')),
+    get port() { return browserPort(); },
+    get required() { return hasBrowser(); },
     command: process.execPath,
     args: ['browser-bridge/server/bridge-server.mjs'],
     cwd: ROOT,
     env: () => {
       const dotEnv = parseEnvFile(join(ROOT, '.env'));
-      const port = Number(dotEnv.BROWSER_BRIDGE_PORT || 9334);
-      return { ...baseEnv(), BRIDGE_PORT: String(port) };
+      const env = { ...baseEnv(), WINMCP_DATA_ROOT: ROOT, BRIDGE_PORT: String(browserPort()) };
+      for (const key of ['BROWSER_BRIDGE_TOKEN', 'BROWSER_BRIDGE_TOKEN_FILE']) {
+        const value = dotEnv[key] || process.env[key];
+        if (value) env[key] = value;
+      }
+      return env;
     },
     ownership: /browser-bridge[\\/]server[\\/]bridge-server\.mjs/i,
   },
@@ -359,13 +366,18 @@ function openLog(name) {
 
 function spawnChild(child) {
   const fd = openLog(child.name);
-  const managed = ['win-mcp','panel','auth','bridge'].includes(child.name);
+  const managed = ['win-mcp','panel','auth','bridge','browser-bridge'].includes(child.name);
   const code = managed ? slot(HOME, selection(HOME).current) : ROOT;
   const args = [...child.args];
   const env = child.env();
   if (managed) {
     const dir = ['auth','bridge'].includes(child.name) ? join(code,'oauth-prod') : code;
     args[args.length-1] = join(dir,args.at(-1));
+    if (child.name === 'panel' || child.name === 'win-mcp') {
+      env.WINMCP_DATA_ROOT = ROOT;
+      env.BROWSER_BRIDGE_PORT = String(browserPort());
+      if (hasBrowser()) env.BROWSER_BRIDGE_AUTO_START = '0';
+    }
     if (child.name === 'panel') {
       env.WINMCP_RUNTIME_HOME = HOME;
       env.WINMCP_DATA_ROOT = ROOT;
@@ -452,6 +464,11 @@ async function healthTick() {
         const reloadPanel = existsSync(panelRequest);
         if (reloadPanel) unlinkSync(panelRequest);
         for (const child of CHILDREN) {
+          if (child.name === 'browser-bridge' && !child.required) {
+            await stopChild(child.name);
+            state.delete(child.name);
+            continue;
+          }
           if (!child.required || (child.name === 'panel' && !reloadPanel) || child.name === 'tunnel') continue;
           await stopChild(child.name);
           if (!shuttingDown) spawnChild(child);

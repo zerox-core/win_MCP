@@ -16,17 +16,55 @@ for (const p of ["package.json","package-lock.json","README.md",".env.example","
   "config/local-clis.json","panel/public","oauth-prod/approve.mjs","oauth-prod/auth-server-prod.mjs",
   "oauth-prod/bridge-prod.mjs","oauth-prod/local-approval.mjs","oauth-prod/oauth-ui.mjs"]) copy(p);
 for(const f of fs.readdirSync(path.join(root,"panel"))) if(f.endsWith(".mjs")) copy("panel/"+f);
+// Never recursively copy a working bridge: it may contain a paired profile.
+const bridgeFiles=[
+  "extension/manifest.json",
+  "extension/background.js",
+  "extension/control-session.mjs",
+  "extension/popup.html",
+  "extension/popup.js",
+  "server/bridge-server.mjs",
+  "bb.mjs",
+  "bridge.ps1",
+  "README.md"
+].map(file=>"browser-bridge/"+file);
+for(const rel of bridgeFiles){
+  const src=path.join(root,rel);
+  if(!fs.lstatSync(src).isFile() || fs.realpathSync(src)!==path.join(fs.realpathSync(root),rel))
+    throw Error("Expected regular bridge source: "+rel);
+  copy(rel);
+}
+const bridgeVersion=JSON.parse(fs.readFileSync(path.join(dest,bridgeFiles[0]),"utf8")).version;
+if(!/^\d+(?:\.\d+){1,3}$/.test(bridgeVersion)) throw Error("Invalid bridge manifest version");
 copy(process.execPath,"node.exe");
 const license=path.join(path.dirname(process.execPath),"LICENSE");
 if(fs.existsSync(license)) copy(license,"NODE-LICENSE.txt");
-else execFileSync("curl.exe",["--fail","--location","--max-time","60","--output",path.join(dest,"NODE-LICENSE.txt"),
-  "https://raw.githubusercontent.com/nodejs/node/"+process.version+"/LICENSE"],{windowsHide:true});
+else {
+  const output=path.join(dest,"NODE-LICENSE.txt");
+  // Request the exact version's raw official license through the GitHub API.
+  // This works on networks where raw.githubusercontent.com is blocked.
+  execFileSync("curl.exe",["--fail","--location","--max-time","60",
+    "--header","Accept: application/vnd.github.raw+json","--output",output,
+    "https://api.github.com/repos/nodejs/node/contents/LICENSE?ref="+process.version],{windowsHide:true});
+  const licenseText=fs.readFileSync(output,"utf8");
+  if(!/Node\.js is licensed/.test(licenseText.slice(0,1024))) throw Error("Expected exact-version Node.js LICENSE");
+}
 execFileSync(process.execPath,[process.env.npm_execpath,"ci","--omit=dev","--ignore-scripts","--no-audit","--no-fund"],{cwd:dest,stdio:"inherit"});
-fs.writeFileSync(path.join(dest,"runtime.json"),JSON.stringify({format:1,platform:"win-x64",tag}));
+fs.writeFileSync(path.join(dest,"runtime.json"),JSON.stringify({format:1,platform:"win-x64",tag,bridgeVersion}));
 fs.writeFileSync(path.join(dest,"WinMCP.cmd"),'@echo off\r\ncd /d "%~dp0"\r\n"%~dp0node.exe" scripts\\portable.mjs "%~1"\r\nif errorlevel 1 pause\r\n');
 const file="WinMCP-"+tag+"-win-x64.zip";
 const zip=path.join(out,file);
 execFileSync("tar.exe",["-a","-cf",zip,"-C",dest,"."],{windowsHide:true});
+// Audit the actual archive before issuing its checksum.
+const members=execFileSync("tar.exe",["-tf",zip],{windowsHide:true,encoding:"utf8",maxBuffer:32*1024*1024})
+  .split(/\r?\n/).map(p=>p.replaceAll("\\","/").replace(/^\.\//,"")).filter(p=>p&&!p.endsWith("/"));
+const expected=new Set(bridgeFiles);
+for(const p of members){
+  if(/(^|\/)(?:\.git|logs|\.env|\.env\.oauth-as-prod|bridge-token\.txt|auto-config\.json|\.bridge\.pid|[^/]*\.(?:pem|crx|pfx|p12|key))($|\/)/i.test(p)
+    || (/^browser-bridge\//i.test(p) && !expected.delete(p)))
+    throw Error("Unexpected runtime archive entry: "+p);
+}
+if(expected.size) throw Error("Missing bridge files: "+[...expected].join(", "));
 const digest=createHash("sha256").update(fs.readFileSync(zip)).digest("hex");
 fs.writeFileSync(zip+".sha256",digest+"  "+file+"\n");
 console.log(file,digest);

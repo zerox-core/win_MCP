@@ -1,4 +1,5 @@
 import { isAuthenticated } from "../auth/pinAuth.js";
+import { allowsTool } from "./accessMode.js";
 import type { ServerContext } from "@modelcontextprotocol/server";
 import type { NextFunction, Request, Response } from "express";
 import {
@@ -51,7 +52,10 @@ function findProtectedToolCalls(body: unknown): ToolCallDescriptor[] {
 }
 
 function authorizeToolForUser(toolName: string, userId: string | null): ToolAccessError | null {
-  if (isAuthenticated(userId)) return null;
+  if (isAuthenticated(userId)) {
+    if (!allowsTool(toolName)) return toolError("APPROVAL_DENIED", "Read-only mode does not allow this tool.");
+    return null;
+  }
   logger.warn("tool_authorization_denied", { toolName, userId });
   return {
     content: [

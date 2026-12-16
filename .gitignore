@@ -74,8 +74,21 @@ local-workspaces.json
 /oauth-prod/pair-bridge.mjs
 /oauth-prod/edit-tunnel-config.mjs
 
-# Browser control lives in its own repository (F:\browser-bridge); never track here
-/browser-bridge/
+# Ship only reviewed Browser Bridge sources, never credentials or machine state.
+/browser-bridge/*
+!/browser-bridge/server/
+!/browser-bridge/extension/
+/browser-bridge/server/*
+/browser-bridge/extension/*
+!/browser-bridge/extension/manifest.json
+!/browser-bridge/extension/background.js
+!/browser-bridge/extension/control-session.mjs
+!/browser-bridge/extension/popup.html
+!/browser-bridge/extension/popup.js
+!/browser-bridge/server/bridge-server.mjs
+!/browser-bridge/bb.mjs
+!/browser-bridge/bridge.ps1
+!/browser-bridge/README.md
 
 # DSH browser plugin: a local bundle, not part of this server
 /dsh-browser-bundle/

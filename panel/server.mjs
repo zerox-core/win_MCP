@@ -26,7 +26,7 @@
 import http from "node:http";
 import { tokenStats, executionSummary, localRecords } from "./monitor.mjs";
 import { checkUpstream } from "./updates.mjs";
-import { fork } from "node:child_process";
+import { fork, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { preview, readStatus, saveStatus, supervised, updateDir, UpgradeError } from "./upgrade.mjs";
 import fs from "node:fs";
@@ -596,18 +596,57 @@ function readDaemonLogs(limit = 28) {
 }
 
 const BROWSER_BRIDGE_PORT = Number(process.env.BROWSER_BRIDGE_PORT || 9334);
+const BROWSER_CODE = path.resolve(HERE, "..", "browser-bridge");
+const BROWSER_EXTENSION = path.join(ROOT, "browser-bridge",
+  path.relative(ROOT, path.resolve(HERE, "..")) && fs.existsSync(path.join(ROOT, ".git"))
+    ? "installed-extension" : "extension");
+const BROWSER_TOKEN_PATH = process.env.BROWSER_BRIDGE_TOKEN_FILE
+  ? path.resolve(ROOT, process.env.BROWSER_BRIDGE_TOKEN_FILE)
+  : path.join(ROOT, "browser-bridge", "server", "bridge-token.txt");
+
+function extensionVersion(dir) {
+  try {
+    const { version } = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8"));
+    return typeof version === "string" ? version : null;
+  } catch { return null; }
+}
+
 async function probeBrowserBridge() {
   const result = await probe(BROWSER_BRIDGE_PORT, "/health");
-  if (!result.ok) return { reachable: false, latencyMs: result.latencyMs, profiles: [], detail: "未启用（可选拓展）" };
-  try {
-    const parsed = JSON.parse(result.body);
-    const profiles = Array.isArray(parsed.profiles) ? parsed.profiles : [];
-    const names = profiles.map((p) => p.email || p.profile).filter(Boolean);
-    const detail = profiles.length > 0 ? `${profiles.length} 个 Chrome 已连: ${names.join(", ")}` : "桥接在线，等待 Chrome 扩展连接";
-    return { reachable: true, latencyMs: result.latencyMs, profiles, detail };
-  } catch {
-    return { reachable: true, latencyMs: result.latencyMs, profiles: [], detail: "桥接在线" };
-  }
+  const bundledVersion = extensionVersion(path.join(BROWSER_CODE, "extension"));
+  let health;
+  try { if (result.ok) health = JSON.parse(result.body); } catch {}
+  const reachable = health?.service === "winmcp-browser-bridge" && health.ok === true;
+  const profiles = (reachable && Array.isArray(health.profiles) ? health.profiles : [])
+    .filter(p => p && typeof p === "object")
+    .map(p => {
+      const version = typeof p.version === "string" && p.version ? p.version : null;
+      const versionMatch = version && bundledVersion ? version === bundledVersion : null;
+      return {
+        profile: typeof p.profile === "string" ? p.profile : "",
+        email: typeof p.email === "string" ? p.email : "",
+        version, versionMatch, reloadRequired: versionMatch === false,
+        attachedTabId: Number.isInteger(p.attachedTabId) ? p.attachedTabId : null,
+        controlPaused: typeof p.controlPaused === "boolean" ? p.controlPaused : null,
+        releaseAt: Number.isFinite(p.releaseAt) ? p.releaseAt : null,
+      };
+    });
+  const detail = !reachable ? "浏览器桥未连接" : profiles.length
+    ? `已连接 ${profiles.length} 个 Chrome 配置` : "桥接在线，等待 Chrome 扩展连接";
+  return { reachable, latencyMs: result.latencyMs, profiles, detail, bundledVersion,
+    connectedCount: profiles.length, reloadRequired: profiles.some(p => p.reloadRequired) };
+}
+
+async function openExtensionDirectory() {
+  if (!extensionVersion(BROWSER_EXTENSION)) return false;
+  const command = process.platform === "win32" ? path.join(process.env.SystemRoot || "C:\\Windows", "explorer.exe")
+    : process.platform === "darwin" ? "/usr/bin/open" : "xdg-open";
+  // Fixed local path only. Never accept a path or command from the page.
+  return new Promise(resolve => {
+    const child = spawn(command, [BROWSER_EXTENSION], { stdio: "ignore", windowsHide: true });
+    child.once("error", () => resolve(false));
+    child.once("spawn", () => { child.unref(); resolve(true); });
+  });
 }
 
 async function probeMcpHealth() {
@@ -1470,7 +1509,7 @@ async function handleUpgrade(req, res, pathname) {
     const ports = [MCP_PORT];
     if (fs.existsSync(AS_ENV_FILE)) ports.push(AUTH_PORT);
     if (fs.existsSync(BRIDGE_ENV_FILE)) ports.push(BRIDGE_PORT);
-    if (fs.existsSync(path.join(ROOT,"browser-bridge/server/bridge-server.mjs"))) ports.push(BROWSER_BRIDGE_PORT);
+    if (fs.existsSync(path.join(BROWSER_CODE, "server", "bridge-server.mjs"))) ports.push(BROWSER_BRIDGE_PORT);
     fs.mkdirSync(updateDir(ROOT),{recursive:true});
     const worker = fork(path.join(HERE,"upgrade-worker.mjs"),[],{
       cwd:ROOT,windowsHide:true,detached:true,stdio:["ignore","ignore","ignore","ipc"],execArgv:[]
@@ -1503,6 +1542,11 @@ async function handleApi(req, res, pathname) {
     pendingUpdateCheck ??= checkUpstream(ROOT).finally(() => { pendingUpdateCheck = null; });
     const result = await pendingUpdateCheck;
     sendJson(res, result.ok ? 200 : 503, result);
+    return true;
+  }
+  if (pathname === "/api/browser/open-extension" && req.method === "POST") {
+    const opened = await openExtensionDirectory();
+    sendJson(res, opened ? 200 : 409, { ok: opened });
     return true;
   }
   if (pathname === "/api/state") {
@@ -1563,15 +1607,14 @@ async function handleApi(req, res, pathname) {
       ],
       toolProfile: (values.MCP_TOOL_PROFILE || "full").trim().toLowerCase() === "compact" ? "compact" : "full",
       browserBridge: {
+        ...browserBridge,
         port: BROWSER_BRIDGE_PORT,
-        reachable: browserBridge.reachable,
-        profiles: browserBridge.profiles,
-        detail: browserBridge.detail,
-        extensionDir: path.join(ROOT, "browser-bridge", "extension"),
-        serverDir: path.join(ROOT, "browser-bridge", "server"),
-        tokenFile: path.join(ROOT, "browser-bridge", "server", "bridge-token.txt"),
-        autoConfigReady: fs.existsSync(path.join(ROOT, "browser-bridge", "extension", "auto-config.json")),
-        tokenExists: fs.existsSync(path.join(ROOT, "browser-bridge", "server", "bridge-token.txt")),
+        extensionDir: BROWSER_EXTENSION,
+        extensionReady: !!extensionVersion(BROWSER_EXTENSION),
+        serverDir: path.join(BROWSER_CODE, "server"),
+        tokenFile: process.env.BROWSER_BRIDGE_TOKEN ? null : BROWSER_TOKEN_PATH,
+        autoConfigReady: fs.existsSync(path.join(BROWSER_EXTENSION, "auto-config.json")),
+        tokenExists: !!process.env.BROWSER_BRIDGE_TOKEN || fs.existsSync(BROWSER_TOKEN_PATH),
       },
       monitor: {
         executions: executionSummary(ROOT),

@@ -94,6 +94,29 @@ export function verify(bytes,plan) {
     "下载大小或 SHA-256 校验失败，已取消更新。");
 }
 
+const browserFiles = ["manifest.json","background.js","control-session.mjs","popup.html","popup.js"];
+
+// Check actual slot contents, not the data directory or Chrome's cached copy.
+export function verifyBrowserSlot(code, data, afterRestart=false) {
+  const bridge = path.join(code,"browser-bridge");
+  const extension = path.join(bridge,"extension");
+  const legacy = path.resolve(code)!==path.resolve(data) && fs.existsSync(path.join(data,".git"));
+  const stable = path.join(data,"browser-bridge",legacy ? "installed-extension" : "extension");
+  const runtime = json(path.join(code,"runtime.json"));
+  ensure(runtime.bridgeVersion && json(path.join(extension,"manifest.json")).version===runtime.bridgeVersion,
+    "运行包内置浏览器插件版本不一致。");
+  for (const rel of ["server/bridge-server.mjs","bb.mjs","bridge.ps1","README.md",...browserFiles.map(f=>"extension/"+f)]) {
+    const stat=fs.lstatSync(path.join(bridge,rel));
+    ensure(stat.isFile() && stat.size>0,"运行包浏览器桥文件不完整。");
+  }
+  if(afterRestart) {
+    for (const file of browserFiles) {
+      ensure(fs.readFileSync(path.join(extension,file)).equals(fs.readFileSync(path.join(stable,file))),
+        "浏览器插件未同步到当前运行版本。");
+    }
+  }
+}
+
 async function stage(home,plan) {
   const fresh=await packagePlan(home,false);
   ensure(fresh.target===plan.target && fresh.digest===plan.digest && fresh.bytes===plan.bytes,"发布包已发生变化，请重新预览。");
@@ -120,32 +143,39 @@ async function stage(home,plan) {
     ensure(version(dest)===plan.target,"包内版本与发布标签不一致。");
     const manifest=json(path.join(dest,"runtime.json"));
     ensure(manifest.format===1 && manifest.platform==="win-x64" && manifest.tag===plan.target,"运行包不兼容。");
-    for (const file of ["dist/index.js","panel/server.mjs","oauth-prod/auth-server-prod.mjs","oauth-prod/bridge-prod.mjs"]) {
+    verifyBrowserSlot(dest,home);
+    for (const file of ["browser-bridge/server/bridge-server.mjs","browser-bridge/bb.mjs","dist/index.js","panel/server.mjs","oauth-prod/auth-server-prod.mjs","oauth-prod/bridge-prod.mjs"]) {
       await run(path.join(dest,"node.exe"),["--check",path.join(dest,file)],{windowsHide:true,timeout:15000});
     }
     return key;
   } finally { fs.unlinkSync(zip); }
 }
 
-export async function installPackage(home,plan,{guard,report,restart,download=stage}) {
+export async function installPackage(home,plan,{guard,report,restart,download=stage,dataRoot}) {
   const old=selection(home);
   const current=info(home);
   ensure(current.active===plan.active && current.local===plan.local,"运行版本已变化，请重新检查。");
+  if(dataRoot) {
+    ensure(fs.realpathSync(home)!==fs.realpathSync(dataRoot),"请使用独立数据目录启动正式运行包，避免覆盖基础版本插件。");
+  }
   await guard();
   report("install",plan.rollback?"正在核验上一版":"正在下载并校验 Windows 运行包");
   const name=plan.rollback?old.previous:await download(home,plan);
   ensure(name && version(slot(home,name))===plan.target,"目标版本已变化。");
+  if(dataRoot) verifyBrowserSlot(slot(home,name),dataRoot);
   await guard();
   ensure(selection(home).current===old.current,"运行版本已变化。");
   report("switch","正在切换运行目录");
   select(home,{current:name,previous:old.current,previousVersion:current.local});
   try {
     await restart(false,plan.target);
+    if(dataRoot) verifyBrowserSlot(slot(home,name),dataRoot,true);
     return {phase:"done",message:plan.rollback?"已回滚并通过健康检查":"正式版已更新并通过健康检查",backup:current.local};
   } catch {
     select(home,old);
     try {
       await restart(true,plan.local);
+      if(dataRoot) verifyBrowserSlot(slot(home,old.current),dataRoot,true);
       return {phase:"rollback",message:"新版未通过健康检查，已恢复 "+plan.local};
     } catch {
       return {phase:"manual",message:"已恢复原版本指向，服务未通过健康检查，请重新启动守护进程。"};

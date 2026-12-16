@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { accessMode, allowsTool } from "../security/accessMode.js";
 import type { McpServer, ServerContext, ToolAnnotations } from "@modelcontextprotocol/server";
 import { toolAnnotations } from "./toolAnnotations.js";
 import { toolError, toolJson } from "./results.js";
@@ -96,6 +97,7 @@ export function createProfiledRegistrar(
           config: { description?: string; inputSchema?: unknown; annotations?: ToolAnnotations; [k: string]: unknown },
           callback: (args: unknown, ctx: ServerContext) => Promise<unknown> | unknown,
         ) => {
+          if (!allowsTool(name)) return undefined;
           const annotations = toolAnnotations(name, config.annotations);
           if (mode === "full" || CORE_TOOL_NAMES.has(name)) {
             directCount += 1;
@@ -121,7 +123,7 @@ export function createProfiledRegistrar(
   });
 
   const finalize = () => {
-    if (mode === "full") return { mode, directCount, deferredCount: 0 } as const;
+    if (mode === "full" || accessMode === "readonly") return { mode, directCount, deferredCount: 0 } as const;
     server.registerTool(
       "discover_tools",
       {

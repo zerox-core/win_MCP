@@ -39,8 +39,13 @@ async function terminateTree(pid: number): Promise<void> {
         windowsHide: true,
         stdio: "ignore",
       });
-      killer.once("error", () => resolve());
-      killer.once("exit", () => resolve());
+      const timer = setTimeout(() => {
+        killer.kill();
+        resolve();
+      }, 1500);
+      const done = () => { clearTimeout(timer); resolve(); };
+      killer.once("error", done);
+      killer.once("exit", done);
     });
     return;
   }
@@ -72,7 +77,7 @@ export function runProcess(
     let timedOut = false;
     let killed = false;
     let settled = false;
-    let termination = Promise.resolve();
+    let cleanupTimer: NodeJS.Timeout | undefined;
 
     const capture = (stream: "stdout" | "stderr", chunk: Buffer) => {
       const remaining = Math.max(0, options.maxOutputBytes - captured);
@@ -86,11 +91,29 @@ export function runProcess(
     child.stderr.on("data", (chunk: Buffer) => capture("stderr", chunk));
 
     const stop = () => {
-      if (!child.pid || killed) return;
+      if (!child.pid || cleanupTimer || settled) return;
+      // Windows descendants can retain inherited pipes after cmd.exe exits.
+      // Bound the drain even if the process tree is no longer reachable.
+      cleanupTimer = setTimeout(() => {
+        truncated = true;
+        child.stdout.destroy();
+        child.stderr.destroy();
+        child.unref();
+        finish(child.exitCode);
+      }, 2000);
+      if (process.platform === "win32" && (child.exitCode !== null || child.signalCode !== null)) {
+        truncated = true;
+        child.stdout.destroy();
+        child.stderr.destroy();
+        return;
+      }
       killed = true;
-      termination = terminateTree(child.pid).finally(() => {
-        try { child.kill("SIGKILL"); } catch {}
-      });
+      const killRoot = () => {
+        if (child.exitCode === null && child.signalCode === null) {
+          try { child.kill("SIGKILL"); } catch {}
+        }
+      };
+      void terminateTree(child.pid).then(killRoot, killRoot);
     };
     const timeout = setTimeout(() => { timedOut = true; stop(); }, options.timeoutMs);
     const onAbort = () => stop();
@@ -100,15 +123,17 @@ export function runProcess(
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
+      clearTimeout(cleanupTimer);
       options.signal?.removeEventListener("abort", onAbort);
       reject(error);
     });
-    child.once("close", (exitCode) => {
+    const finish = (exitCode: number | null) => {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
+      clearTimeout(cleanupTimer);
       options.signal?.removeEventListener("abort", onAbort);
-      void termination.finally(() => resolve({
+      resolve({
           stdout: stdout.toString("utf8"),
           stderr: stderr.toString("utf8"),
           exitCode,
@@ -116,7 +141,9 @@ export function runProcess(
           timedOut,
           truncated,
           durationMs: Math.round(performance.now() - started),
-        }));
-    });
+        });
+    };
+    child.once("close", finish);
+    if (options.signal?.aborted) stop();
   });
 }

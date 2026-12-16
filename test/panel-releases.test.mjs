@@ -55,3 +55,53 @@ for(const fail of [true,false]) test("package switch without Git, rollback after
   assert.equal(fs.readFileSync(path.join(home,".env"),"utf8"),"PORT=3000");
   assert(!fs.existsSync(path.join(home,".git")));
 });
+
+for (const legacy of [false,true]) test("browser slot validation restores mismatched extension and preserves user data, git="+legacy, async t=>{
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),"winmcp-browser-release-"));
+  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  const dataRoot=path.join(home,"data");
+  const bridge=path.join(dataRoot,"browser-bridge");
+  const stable=path.join(bridge,legacy?"installed-extension":"extension");
+  const write=(file,value)=>{fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,value);};
+  if(legacy) {
+    write(path.join(dataRoot,".git"),"gitdir: fixture");
+    write(path.join(bridge,"extension","popup.js"),"personal edit");
+  }
+  const retained=[".env","oauth-prod/.env.oauth-as-prod","browser-bridge/server/bridge-token.txt",
+    "browser-bridge/server/auto-config.json","state/tasks.json","state/permissions.json","state/clients.json"];
+  for(const file of retained) write(path.join(dataRoot,file),"user fixture "+file);
+  function makeSlot(dir,v,extensionVersion) {
+    write(path.join(dir,"package.json"),JSON.stringify({version:v}));
+    write(path.join(dir,"runtime.json"),JSON.stringify({bridgeVersion:extensionVersion}));
+    const src=path.join(dir,"browser-bridge");
+    for(const file of ["server/bridge-server.mjs","bb.mjs","bridge.ps1","README.md","extension/popup.html",
+      "extension/popup.js","extension/control-session.mjs","extension/background.js"]) write(path.join(src,file),v);
+    write(path.join(src,"extension/manifest.json"),JSON.stringify({version:extensionVersion}));
+  }
+  makeSlot(home,"1.9.9","0.2.0");
+  const key="v1.10.0-"+randomUUID();
+  const next=path.join(home,"versions",key);
+  makeSlot(next,"1.10.0","0.3.0");
+  const sync=dir=>fs.cpSync(path.join(dir,"browser-bridge","extension"),stable,{recursive:true});
+  sync(home);
+  const plan=describe(release,info(home));
+  let breakSync=true;
+  const hooks={dataRoot,guard:async()=>{},report:()=>{},download:async()=>key,restart:async()=>{
+    sync(info(home).active==="base"?home:next);
+    if(breakSync && info(home).active!== "base") write(path.join(stable,"popup.js"),"stale");
+  }};
+  assert.equal((await installPackage(home,plan,hooks)).phase,"rollback");
+  assert.equal(info(home).active,"base");
+  assert.equal(fs.readFileSync(path.join(stable,"popup.js"),"utf8"),"1.9.9");
+  breakSync=false;
+  assert.equal((await installPackage(home,plan,hooks)).phase,"done");
+  assert.equal(fs.readFileSync(path.join(stable,"popup.js"),"utf8"),"1.10.0");
+  const back={...info(home),target:plan.local,rollback:true};
+  assert.equal((await installPackage(home,back,hooks)).phase,"done");
+  assert.equal(fs.readFileSync(path.join(stable,"popup.js"),"utf8"),"1.9.9");
+  if(legacy) assert.equal(fs.readFileSync(path.join(bridge,"extension","popup.js"),"utf8"),"personal edit");
+  for(const file of retained) assert.equal(fs.readFileSync(path.join(dataRoot,file),"utf8"),"user fixture "+file);
+  write(path.join(next,"runtime.json"),JSON.stringify({bridgeVersion:"0.0.0"}));
+  await assert.rejects(installPackage(home,plan,hooks),/插件版本/);
+  assert.equal(info(home).active,"base");
+});

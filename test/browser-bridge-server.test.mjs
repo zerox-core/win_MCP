@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { once } from "node:events";
 import net from "node:net";
 import crypto from "node:crypto";
 import path from "node:path";
@@ -50,15 +52,17 @@ async function dialWs(port, token) {
   return sock;
 }
 
-test("bridge-server filters unidentified unknown sockets and reassembles fragmented screenshot frames", {
-  // The browser bridge is a separate checkout, excluded from WinMCP's Git tree.
-  skip: !existsSync(SERVER_PATH) && "Optional browser-bridge/server/bridge-server.mjs is not installed",
-}, async () => {
-  const port = 19334;
+test("bridge-server filters unidentified unknown sockets and reassembles fragmented screenshot frames", async () => {
+  const listener = net.createServer();
+  listener.listen(0, "127.0.0.1");
+  await once(listener, "listening");
+  const port = listener.address().port;
+  await new Promise(resolve => listener.close(resolve));
+  const root = mkdtempSync(path.join(tmpdir(), "winmcp-bridge-"));
   const token = "test-frag-token-123456";
   const child = spawn(process.execPath, [SERVER_PATH], {
     env: {
-      ...process.env,
+      WINMCP_DATA_ROOT: root,
       BRIDGE_PORT: String(port),
       BRIDGE_TOKEN: token,
       BRIDGE_SKIP_AUTO_CONFIG: "1",
@@ -111,6 +115,11 @@ test("bridge-server filters unidentified unknown sockets and reassembles fragmen
     );
     await new Promise((r) => setTimeout(r, 150));
 
+    const legacy = await (await fetch(`http://127.0.0.1:${port}/health`)).json();
+    assert.equal(legacy.profiles[0].version, null);
+    assert.equal(legacy.profiles[0].controlPaused, null);
+    assert.equal("url" in legacy.profiles[0], false);
+
     const bigPayload = "A".repeat(300_000);
     ext.on("data", (d) => {
       const lenByte = d[1] & 0x7f;
@@ -157,6 +166,7 @@ test("bridge-server filters unidentified unknown sockets and reassembles fragmen
           JSON.stringify({
             type: "hello",
             profile: "profile-frag-test",
+            version: "0.2.0", controlPaused: false, attachedTabId: 2,
             tabId: 2,
             url: "https://example.org",
           }),
@@ -172,10 +182,23 @@ test("bridge-server filters unidentified unknown sockets and reassembles fragmen
     assert.equal(p2.profiles.length, 1);
     assert.equal(p2.profiles[0].tabId, 2);
 
+    assert.equal(p2.profiles[0].version, "0.2.0");
+    assert.equal(p2.profiles[0].attachedTabId, 2);
+    ext2.write(makeMaskedFrame(true, 0x1, Buffer.from(JSON.stringify({type:"control", controlPaused:true}))));
+    await new Promise(resolve => setTimeout(resolve, 150));
+    const state = await (await fetch(`http://127.0.0.1:${port}/health`)).json();
+    assert.equal(state.profiles[0].controlPaused, true);
+    assert.equal(state.profiles[0].attachedTabId, null);
+
     ghost.destroy();
     ext.destroy();
     ext2.destroy();
   } finally {
-    child.kill();
+    if (child.exitCode === null && child.signalCode === null) {
+      const closed = once(child, "close");
+      child.kill();
+      await closed;
+    }
+    rmSync(root, { recursive:true, force:true });
   }
 });

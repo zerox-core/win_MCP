@@ -45,7 +45,7 @@ process.once("message", async ({plan, daemon, panel, port, ports}) => {
     throw new UpgradeError("面板重载超时。");
   }
   try {
-    const result=plan.channel==="stable" ? await installPackage(home,plan,{report,restart,guard}) : await install(root,plan,{report,restart,guard});
+    const result=plan.channel==="stable" ? await installPackage(home,plan,{report,restart,guard,dataRoot:root}) : await install(root,plan,{report,restart,guard});
     write({...result,running:false});
   } catch(err) {
     const message=err instanceof UpgradeError?err.message:plan.channel==="stable"?"运行包更新失败，请检查网络、磁盘和目录权限。":

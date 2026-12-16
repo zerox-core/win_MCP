@@ -28,17 +28,12 @@ export function resolveBrowserBridgeSettings(env: NodeJS.ProcessEnv = process.en
   const rawTimeout = Number(env.BROWSER_BRIDGE_TIMEOUT_MS ?? DEFAULT_BRIDGE_TIMEOUT_MS);
   const timeoutMs = Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : DEFAULT_BRIDGE_TIMEOUT_MS;
 
-  const candidates = [
-    env.BROWSER_BRIDGE_TOKEN_FILE,
-    path.resolve(process.cwd(), "browser-bridge", "server", "bridge-token.txt"),
-    "F:\\win_MCP\\browser-bridge\\server\\bridge-token.txt",
-  ].filter((p): p is string => Boolean(p && p.trim()));
-
-  const existing = candidates.find((p) => fs.existsSync(p));
+  const dataRoot = env.WINMCP_DATA_ROOT || process.cwd();
+  const tokenFile = path.resolve(dataRoot, env.BROWSER_BRIDGE_TOKEN_FILE?.trim() || "browser-bridge/server/bridge-token.txt");
   const scriptCandidate = path.resolve(process.cwd(), "browser-bridge", "server", "bridge-server.mjs");
   return {
     port,
-    tokenFile: existing ?? candidates[0],
+    tokenFile,
     tokenEnv: env.BROWSER_BRIDGE_TOKEN?.trim() || undefined,
     timeoutMs,
     autoStart: env.BROWSER_BRIDGE_AUTO_START !== "0",
@@ -53,7 +48,7 @@ async function tryAutoStartBridge(settings: BrowserBridgeSettings): Promise<bool
   try {
     const child = spawn(process.execPath, [settings.bridgeScriptPath], {
       cwd: path.dirname(settings.bridgeScriptPath),
-      env: { ...process.env, BRIDGE_PORT: String(settings.port) },
+      env: { ...process.env, BRIDGE_PORT: String(settings.port), BROWSER_BRIDGE_TOKEN_FILE: settings.tokenFile },
       detached: true,
       windowsHide: true,
       stdio: "ignore",
@@ -410,6 +405,7 @@ export function registerBrowserControlTool(server: McpServer): void {
       description:
         "Owner-only live Chrome control via WinMCP Browser Bridge (127.0.0.1:9334). " +
         "Call 'profiles'/'tabs' first, then pass tabId (and profile if multiple). " +
+        "Control stays attached across steps. Call detach on the same profile when the task finishes or before handing control back. If the user cancels, stop. " +
         "navigate without tabId always opens a new background tab in the 'WinMCP' group (never overwrites the current tab); pass tabId to reuse a tab, or background=false to focus it. " +
         "screenshot returns a 5-min previewUrl you can include as a clickable link in chat.",
       inputSchema: {
