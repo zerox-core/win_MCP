@@ -83,7 +83,9 @@ function toPosix(p: string): string {
 }
 
 function relPosix(root: string, full: string): string {
-  return toPosix(path.relative(root, full));
+  // `root` is already canonical; canonicalize `full` too so a symlinked
+  // prefix (e.g. macOS /var -> /private/var) does not yield "../../..".
+  return toPosix(path.relative(root, safeRealpath(full)));
 }
 
 /**

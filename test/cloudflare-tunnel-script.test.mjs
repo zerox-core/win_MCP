@@ -56,12 +56,15 @@ test("connector script never prints secrets and validates its fields", () => {
   assert.doesNotMatch(content, /winmcp-test|mcp-test|3001/);
 });
 
-test("connector script rejects a non-hostname PublicHost", () => {
+// These tests execute the script through Windows PowerShell.
+const needsPowerShell = { skip: process.platform !== "win32" && "requires Windows PowerShell" };
+
+test("connector script rejects a non-hostname PublicHost", needsPowerShell, () => {
   const result = run(["-PublicHost", "https://ugly.example.com/mcp"]);
   assert.notEqual(result.status, 0);
 });
 
-test("connector script reports a bounded local failure exit code", async () => {
+test("connector script reports a bounded local failure exit code", needsPowerShell, async () => {
   const port = await freePort();
   const result = run(["-PublicHost", "mcp.example.com", "-Port", String(port)]);
   assert.equal(result.status, 2, result.stdout + result.stderr);

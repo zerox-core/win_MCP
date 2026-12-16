@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { CanonicalDirectoryRoot } from "../security/directoryRoots.js";
-import { isInsideDirectory } from "../security/directoryRoots.js";
+import { isInsideDirectory, resolveThroughExistingAncestor } from "../security/directoryRoots.js";
 import { moveToTrash } from "../security/trash.js";
 import { BinaryArtifactStore, ArtifactStoreError } from "./store.js";
 import type { ArtifactId } from "./types.js";
@@ -13,15 +13,36 @@ export interface MaterializeResult {
   replaced: boolean;
 }
 
-function rootFor(target: string, roots: readonly CanonicalDirectoryRoot[]): CanonicalDirectoryRoot | null {
-  return roots.find((root) => isInsideDirectory(target, root.logicalRoot) && isInsideDirectory(target, root.physicalRoot)) ?? null;
+/**
+ * Find the authorized root containing `target` and the anchor (the logical or
+ * physical root spelling the caller used) from which the no-symlink walk in
+ * `safeTarget` starts. The resolved target must always sit inside the physical
+ * root; a symlinked root prefix (e.g. macOS /var -> /private/var) therefore
+ * no longer makes every destination unreachable.
+ */
+function rootFor(
+  target: string,
+  roots: readonly CanonicalDirectoryRoot[],
+): { root: CanonicalDirectoryRoot; anchor: string } | null {
+  let physical: string;
+  try {
+    physical = resolveThroughExistingAncestor(target);
+  } catch {
+    return null;
+  }
+  for (const root of roots) {
+    if (!isInsideDirectory(physical, root.physicalRoot)) continue;
+    if (isInsideDirectory(target, root.logicalRoot)) return { root, anchor: root.logicalRoot };
+    if (isInsideDirectory(target, root.physicalRoot)) return { root, anchor: root.physicalRoot };
+  }
+  return null;
 }
 
-function safeTarget(target: string, root: CanonicalDirectoryRoot): boolean {
+function safeTarget(target: string, anchor: string): boolean {
   const parent = path.dirname(target);
   if (!fs.existsSync(parent) || !fs.lstatSync(parent).isDirectory()) return false;
-  let cursor = root.logicalRoot;
-  for (const part of path.relative(root.logicalRoot, parent).split(path.sep).filter(Boolean)) {
+  let cursor = anchor;
+  for (const part of path.relative(anchor, parent).split(path.sep).filter(Boolean)) {
     cursor = path.join(cursor, part);
     if (fs.lstatSync(cursor).isSymbolicLink()) return false;
   }
@@ -36,8 +57,8 @@ export function materializeArtifact(request: {
   overwrite: "refuse" | "replace_with_backup";
 }): MaterializeResult {
   const target = path.resolve(request.target);
-  const root = rootFor(target, request.authorizedRoots);
-  if (!root || !safeTarget(target, root)) throw new ArtifactStoreError("BINARY_ARTIFACT_STORE_FAILED", "Artifact destination is denied.");
+  const match = rootFor(target, request.authorizedRoots);
+  if (!match || !safeTarget(target, match.anchor)) throw new ArtifactStoreError("BINARY_ARTIFACT_STORE_FAILED", "Artifact destination is denied.");
   const exists = fs.existsSync(target);
   if (exists && request.overwrite === "refuse") throw new ArtifactStoreError("BINARY_ARTIFACT_STORE_FAILED", "Artifact destination exists.");
   const temp = `${target}.${process.pid}.${crypto.randomUUID()}.artifact.tmp`;

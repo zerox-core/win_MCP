@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-const workspace = await mkdtemp(path.join(os.tmpdir(), "feishu-python-development-"));
+// realpath: os.tmpdir() is itself a symlink on macOS (/var -> /private/var).
+const workspace = await realpath(await mkdtemp(path.join(os.tmpdir(), "feishu-python-development-")));
 const outsideWorkspace = await mkdtemp(path.join(os.tmpdir(), "feishu-python-development-outside-"));
 const approvalRoot = await mkdtemp(path.join(os.tmpdir(), "feishu-python-development-approval-"));
 process.env.AUTH_MODE = "none";

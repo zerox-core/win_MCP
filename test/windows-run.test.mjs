@@ -7,7 +7,8 @@ import path from "node:path";
 import { planWindowsRun, resolveStopTaskId, RUNNABLE_EXTENSIONS } from "../dist/development/windows/run.js";
 
 function makeAuthorizedRoot() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "win-run-"));
+  // realpath: os.tmpdir() is itself a symlink on macOS (/var -> /private/var).
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "win-run-")));
   return root;
 }
 

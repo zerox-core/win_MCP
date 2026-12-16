@@ -15,6 +15,7 @@ import {
   deduplicateRoots,
   isInsideDirectory,
   pathKey,
+  resolveThroughExistingAncestor,
   type CanonicalDirectoryRoot,
 } from "./directoryRoots.js";
 import { hasFullDriveAccess } from "./requestContext.js";
@@ -179,7 +180,16 @@ export class DirectoryGrantStore {
 
   hasAccess(userId: string | null, physicalCandidate: string): boolean {
     if (typeof physicalCandidate !== "string" || !path.isAbsolute(physicalCandidate)) return false;
-    const candidate = path.normalize(physicalCandidate);
+    // Callers often pass a caller-supplied (logical) path. Resolve it through
+    // its nearest existing ancestor so the comparison against physical roots
+    // is symmetric: a symlinked prefix (e.g. macOS /var -> /private/var) is
+    // accepted, while a symlink/junction escaping the root is rejected.
+    let candidate: string;
+    try {
+      candidate = resolveThroughExistingAncestor(physicalCandidate);
+    } catch {
+      return false;
+    }
     return this.effectiveRoots(userId).some((root) =>
       isInsideDirectory(candidate, root.physicalRoot)
     );

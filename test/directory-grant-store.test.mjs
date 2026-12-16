@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -11,6 +11,12 @@ process.env.APPROVAL_DATA_DIR = path.join(
 );
 const { DirectoryGrantStore } = await import("../dist/security/directoryGrantStore.js");
 
+// Scopes below use the temp path as their physicalRoot, so it must already be
+// canonical (os.tmpdir() is a symlink on macOS: /var -> /private/var).
+async function canonicalTempDir(prefix) {
+  return realpath(await mkdtemp(prefix));
+}
+
 function makeScope(dataDir, name) {
   return {
     logicalRoot: path.join(dataDir, name),
@@ -19,7 +25,7 @@ function makeScope(dataDir, name) {
 }
 
 test("effective roots combine global, owner, session and permanent sources by user", async () => {
-  const dataDir = await mkdtemp(path.join(os.tmpdir(), "directory-grants-"));
+  const dataDir = await canonicalTempDir(path.join(os.tmpdir(), "directory-grants-"));
   try {
     const store = new DirectoryGrantStore({
       dataDir,
@@ -48,7 +54,7 @@ test("effective roots combine global, owner, session and permanent sources by us
 });
 
 test("permanent grants reload and revoke by id without leaking across users", async () => {
-  const dataDir = await mkdtemp(path.join(os.tmpdir(), "directory-grants-reload-"));
+  const dataDir = await canonicalTempDir(path.join(os.tmpdir(), "directory-grants-reload-"));
   try {
     const projectRoot = makeScope(dataDir, "project");
     const projectFile = path.join(projectRoot.physicalRoot, "file.txt");
@@ -71,7 +77,7 @@ test("permanent grants reload and revoke by id without leaking across users", as
 });
 
 test("permanent batches commit together and invalid batches preserve old JSON bytes", async () => {
-  const dataDir = await mkdtemp(path.join(os.tmpdir(), "directory-grants-atomic-"));
+  const dataDir = await canonicalTempDir(path.join(os.tmpdir(), "directory-grants-atomic-"));
   try {
     const store = new DirectoryGrantStore({ dataDir });
     const [first, second] = store.rememberPermanentBatch("alice", [
@@ -100,7 +106,7 @@ test("permanent batches commit together and invalid batches preserve old JSON by
 });
 
 test("session batches become visible only after every root validates and do not reload", async () => {
-  const dataDir = await mkdtemp(path.join(os.tmpdir(), "directory-grants-session-"));
+  const dataDir = await canonicalTempDir(path.join(os.tmpdir(), "directory-grants-session-"));
   try {
     const options = { dataDir };
     const store = new DirectoryGrantStore(options);
@@ -123,7 +129,7 @@ test("session batches become visible only after every root validates and do not 
 });
 
 test("duplicates collapse by physical root within each user and source", async () => {
-  const dataDir = await mkdtemp(path.join(os.tmpdir(), "directory-grants-duplicates-"));
+  const dataDir = await canonicalTempDir(path.join(os.tmpdir(), "directory-grants-duplicates-"));
   try {
     const physicalRoot = path.join(dataDir, "physical");
     const aliases = [
@@ -152,7 +158,7 @@ test("duplicates collapse by physical root within each user and source", async (
 });
 
 test("malformed on-disk records invalidate the complete persisted grant set", async () => {
-  const dataDir = await mkdtemp(path.join(os.tmpdir(), "directory-grants-malformed-"));
+  const dataDir = await canonicalTempDir(path.join(os.tmpdir(), "directory-grants-malformed-"));
   try {
     const valid = {
       id: "valid-id",
@@ -174,7 +180,7 @@ test("malformed on-disk records invalidate the complete persisted grant set", as
 });
 
 test("clear can target one user and summary exposes counts only", async () => {
-  const dataDir = await mkdtemp(path.join(os.tmpdir(), "directory-grants-clear-"));
+  const dataDir = await canonicalTempDir(path.join(os.tmpdir(), "directory-grants-clear-"));
   try {
     const store = new DirectoryGrantStore({ dataDir });
     store.rememberSessionBatch("alice", [makeScope(dataDir, "alice-session")]);
@@ -189,6 +195,34 @@ test("clear can target one user and summary exposes counts only", async () => {
     assert.equal(store.listForUser("bob").length, 1);
     store.clear();
     assert.deepEqual(store.summary(), { session: 0, permanent: 0 });
+  } finally {
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("hasAccess resolves symlinked candidates before comparing physical roots", async () => {
+  const dataDir = await canonicalTempDir(path.join(os.tmpdir(), "directory-grants-symlink-"));
+  try {
+    const allowed = path.join(dataDir, "allowed");
+    const outside = path.join(dataDir, "outside");
+    await mkdir(allowed);
+    await mkdir(outside);
+    const type = process.platform === "win32" ? "junction" : "dir";
+    // An alias that points *into* the allowed root is accepted...
+    const alias = path.join(dataDir, "alias");
+    await symlink(allowed, alias, type);
+    // ...while a link inside the root that escapes it is rejected.
+    const escape = path.join(allowed, "escape");
+    await symlink(outside, escape, type);
+
+    const store = new DirectoryGrantStore({
+      dataDir,
+      staticRoots: [{ logicalRoot: allowed, physicalRoot: allowed }],
+    });
+    assert.equal(store.hasAccess(null, path.join(allowed, "new", "file.txt")), true);
+    assert.equal(store.hasAccess(null, path.join(alias, "new", "file.txt")), true);
+    assert.equal(store.hasAccess(null, path.join(escape, "file.txt")), false);
+    assert.equal(store.hasAccess(null, path.join(outside, "file.txt")), false);
   } finally {
     await rm(dataDir, { recursive: true, force: true });
   }

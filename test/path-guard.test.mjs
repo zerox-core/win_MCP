@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, symlink } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm, symlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-const root = await mkdtemp(path.join(os.tmpdir(), "win-mcp-path-guard-"));
+// realpath: os.tmpdir() is itself a symlink on macOS (/var -> /private/var).
+const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "win-mcp-path-guard-")));
 const allowed = path.join(root, "allowed");
 const outside = path.join(root, "outside");
 const approvalData = path.join(allowed, ".approval-state");
