@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -9,7 +9,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 
 test("panel distinguishes bundled, loaded and legacy profiles in an isolated slot", async t => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "winmcp-browser-panel-"));
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "winmcp-browser-panel-")));
   const slot = path.join(root, "slot");
   const data = path.join(root, "data");
   const extensionDir = path.join(data, "browser-bridge", "extension");

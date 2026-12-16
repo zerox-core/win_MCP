@@ -9,7 +9,7 @@ import { startMcpFixture } from "./helpers/mcp-http-fixture.mjs";
 test("unknown access modes fail on startup and an unset mode remains legacy", () => {
   const module = ["--input-type=module","--eval",
     "import { accessMode } from './dist/security/accessMode.js'; console.log(accessMode);"];
-  const env = {...process.env};
+  const env = {...process.env, AUTH_MODE:"none", AUTH_PIN:""};
   delete env.WINMCP_ACCESS_MODE;
   const baseline = spawnSync(process.execPath,module,{env,encoding:"utf8"});
   assert.equal(baseline.status,0,baseline.stderr);

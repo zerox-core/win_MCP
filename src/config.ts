@@ -9,6 +9,12 @@
 import path from "node:path";
 import os from "node:os";
 
+const rawAccessMode = process.env.WINMCP_ACCESS_MODE?.trim() || "legacy";
+if (!["legacy", "readonly", "standard", "trusted", "open"].includes(rawAccessMode)) {
+  throw new Error("Invalid WINMCP_ACCESS_MODE");
+}
+export const WINMCP_ACCESS_MODE = rawAccessMode;
+
 function envEnum<const T extends readonly string[]>(
   name: string,
   allowed: T,
