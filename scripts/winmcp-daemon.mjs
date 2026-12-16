@@ -145,7 +145,7 @@ const CHILDREN = [
   {
     name: 'win-mcp',
     label: 'win-mcp server',
-    port: 3000,
+    port: Number(parseEnvFile(join(ROOT,'.env')).PORT || 3000),
     required: true,
     command: process.execPath,
     args: ['--env-file=.env', 'dist/index.js'],
@@ -369,6 +369,8 @@ function spawnChild(child) {
     if (child.name === 'panel') {
       env.WINMCP_RUNTIME_HOME = HOME;
       env.WINMCP_DATA_ROOT = ROOT;
+      env.PANEL_MCP_PORT = String(CHILDREN[0].port);
+      env.PANEL_PORT = String(child.port);
     }
     if (child.name === 'win-mcp' && !env.DEV_ENV_CATALOG_PATH)
       env.DEV_ENV_CATALOG_PATH = join(code,'config','development-package-catalog.json');
@@ -560,6 +562,7 @@ async function shutdown(signal) {
 
 process.on('SIGINT', () => void shutdown('SIGINT'));
 process.on('SIGTERM', () => void shutdown('SIGTERM'));
+if (process.connected) process.once('disconnect', () => void shutdown('parent disconnected'));
 process.on('exit', () => releaseLock());
 
 main().catch((error) => {
