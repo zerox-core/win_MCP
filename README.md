@@ -1,13 +1,39 @@
-# win_mcp：个人本地开发工作台 MCP
+# WinMCP · 在 Windows 上连接你的 AI 客户端
+
+从 Gemini 网页、飞书 Aily 或桌面 MCP 客户端访问这台电脑上的项目。你可以在本机面板管理配对、目录权限、命令审批和后台任务。
+
+**[下载 Windows x64 正式包](https://github.com/zerox-core/win_MCP/releases/latest)**　·　[接入教程](docs/connection-guide.md)　·　[让 AI 带你安装](skills/personal-mcp-onboarding/SKILL.md)
+
+| 你想做什么 | 从哪里开始 |
+| --- | --- |
+| 直接使用 | 从 Releases 的 Assets 下载 `WinMCP-v…-win-x64.zip` 和对应的 `.sha256`，核对 SHA256 后完整解压到可写目录。双击 `WinMCP.cmd`，无需另装 Node.js。 |
+| 修改源码 | 安装 Git、Node.js 20+ 和 npm，按下方步骤克隆并运行 `setup-winmcp.bat`。GitHub 的 Source code 压缩包也属于源码。 |
+
+首次使用正式包时，程序在解压目录的 `data` 下建立配置。请保留该目录。已有安装请先结束任务、备份并停掉旧服务，解压到新目录，运行 `WinMCP.cmd "已有 .env 所在目录"`。不要同时启动两套。含 `Create-Shortcut.cmd` 的版本可双击它创建带蓝色 W 图标的桌面入口，快捷方式会使用该包上次选择的数据目录。服务已启动时直接打开[本机面板](http://127.0.0.1:3101/)。
+
+## 配对前，你希望客户端获得哪些权限？
+
+**新安装默认「全开放」**，会影响当前和以后配对的所有客户端。它们可以访问挂载盘、读取 `.env` 和密钥、直接执行命令。机主专属工具仍要求机主身份。只配对你信任的客户端。升级时先查看现有档位，无需重置。
+
+| 权限档位 | 文件访问 | 命令与 Git |
+| --- | --- | --- |
+| 全开放（默认） | 挂载盘和敏感文件均可读 | 可直接执行命令 |
+| 信任 | 可访问挂载盘，敏感文件需要确认 | 可直接执行命令 |
+| 标准 | 限授权目录，敏感文件需要确认 | 每次审批 |
+| 严格 | 限授权目录，禁止读取敏感文件 | 每次审批 |
+
+在[系统设置 → 权限档位](http://127.0.0.1:3101/#cfg)选择档位、核对授权目录。改动后重启通道，确认生效再配对。`compact` 只改变工具展示方式，不限制访问权限。
+
+**遇到弹窗，先看是谁在请求确认。** WinMCP 的审批请在本机网页的「系统设置 → 权限档位」检查。浏览器拦截弹窗时，在地址栏的站点设置中检查当前网页的「弹出式窗口和重定向」权限。只为可信站点调整。
+
+**Gemini 网页端**的工具确认弹窗有时显示不稳定。被 Gemini 判为高风险的指令会强制弹窗确认，即使 WinMCP 已选「全开放」。请检查 Gemini 网页的工具授权和待确认提示，核对操作后再决定是否允许。没有看到结果时先检查任务记录，避免重复执行。
 
 > **新接手？先读 [HANDOFF.md](HANDOFF.md)** — 含五分钟上手、代码地图、安全模型与下一步任务。
 >
 > 部署前请先阅读 [SECURITY.md](SECURITY.md)。每台电脑必须使用自己的 `.env`、
 > `MCP_AUTH_TOKEN`、授权目录和隧道配置。不要共享或提交这些信息。
 
-这是一个运行在你自己电脑上的 MCP（Model Context Protocol）服务。它让飞书 Aily
-工作台在受控范围内访问本机项目：读写文件、查看 Git、运行构建与测试、检查 Android
-或 Windows 开发环境，并安全导入二进制制品。
+## 连接方式
 
 ```text
 你的 Aily 工作台  →  HTTPS 隧道  →  你电脑上的 MCP  →  你的项目目录与工具链
@@ -46,7 +72,7 @@
 ### 1. 克隆并安装（推荐一键引导）
 
 ```powershell
-git clone https://github.com/<your-account>/win_MCP.git
+git clone https://github.com/zerox-core/win_MCP.git
 cd win_MCP
 ```
 
@@ -56,11 +82,11 @@ cd win_MCP
 .\scripts\setup-winmcp.ps1 -AllowedDirs "F:\MyProjects" -OwnerUserId owner
 ```
 
-**新装默认使用「全开放」和 compact 模式。** 所有已配对客户端（包括以后新增的客户端）都可以访问挂载盘、读取 .env 和密钥、直接执行命令。机主专属工具仍要求机主身份。要限制访问，请在配对前打开[系统设置](http://127.0.0.1:3101/#cfg)，选择「标准」或「严格」并重启通道。
+完成安装后先核对上方的权限档位，再按客户端类型配对。云端客户端还需要自己的公网 HTTPS 入口。
 
 安装脚本会生成 `.env` 和随机令牌、构建服务并创建桌面快捷方式和使用引导。再次运行安装脚本会保留已有权限设置。
 
-可选参数：`-PublicHost mcp.your-domain.com` 指定公网域名，`-LocalOnly` 生成仅本机桌面端直连（`127.0.0.1`，不适用于 Gemini 网页/飞书 Aily/手机豆包等云端客户端）的快捷方式，`-DesktopDir` 指定快捷方式位置，`-NoShortcuts` 跳过快捷方式，`-Force` 覆盖已存在的快捷方式与引导文档。
+可用 `-PublicHost mcp.your-domain.com` 指定公网域名，用 `-DesktopDir` 指定快捷方式位置，或用 `-NoShortcuts` 跳过快捷方式。只有明确要覆盖已有快捷方式与引导时才使用 `-Force`。
 
 > 服务端**不设置开机自启**，重启电脑后双击桌面「启动 WinMCP」即可。密钥、审批数据和 `.env` 都留在本机。
 

@@ -167,7 +167,12 @@ if ($NoShortcuts) {
         $shortcut.Arguments = $arguments
         $shortcut.WorkingDirectory = $repo
         $shortcut.Description = $item.Name
-        $shortcut.IconLocation = (Join-Path $env:SystemRoot 'System32\shell32.dll') + ',' + $item.Icon
+        $icon = Join-Path $repo 'assets\winmcp.ico'
+        if ($item.Action -eq 'Start' -and (Test-Path -LiteralPath $icon -PathType Leaf)) {
+            $shortcut.IconLocation = $icon + ',0'
+        } else {
+            $shortcut.IconLocation = (Join-Path $env:SystemRoot 'System32\shell32.dll') + ',' + $item.Icon
+        }
         $shortcut.Save()
         $check = $shell.CreateShortcut($file)
         if ($check.TargetPath -ne $psExe -or $check.Arguments -ne $arguments) { throw "Shortcut verification failed: $file" }
@@ -202,7 +207,7 @@ if ((Test-Path -LiteralPath $docPath -PathType Leaf) -and -not $Force) {
 Invoke-RestMethod http://127.0.0.1:3000/health
 ```
 
-看到 `status: ok` 即正常。
+看到 `status: ok` 表示本地服务可达。配对前打开 [系统设置](http://127.0.0.1:3101/#cfg) 核对权限档位。要保留新装默认的「全开放」，还是选择「信任」「标准」或「严格」？全开放允许所有配对客户端访问挂载盘、读取密钥并直接执行命令。修改后重启通道。
 
 ## 三、配对一次，拿到客户端密钥
 
@@ -231,17 +236,11 @@ $pair.client.id          # 需要 owner 权限时填进 .env 的 OWNER_CLIENT_ID
 
 保存后让 Muse 调用 `ping`，返回 `pong` 即成功。目标是让 Muse 使用 win-mcp 的工具，而不是让它拼 shell 命令。
 
-### Gemini 网页版：走 OAuth 测试入口
+### Gemini 网页版：使用 OAuth
 
-Gemini 网页版需要标准 OAuth，不能直接填 Bearer 密钥。仓库另有一个只开放 `ping` 的独立测试入口，用来验证关联流程是否可用：
+按仓库 `oauth-prod/README.md` 配置自己的 HTTPS 域名和 OAuth 服务，在本机面板「接入引导」中选择 Gemini。关联后让 Gemini 通过公网地址调用 `ping` 验证。
 
-1. 单独启动测试入口（见仓库 `oauth-bridge/README.md` 与 `oauth-as/README.md`），不要把它和生产服务混在一起。
-2. 在 Gemini 打开「关联的应用 → 自定义 → 连接到 MCP 服务器」。
-3. 网址填 `https://<测试域名>/mcp`，客户端 ID 填测试授权服务里预注册的值，客户端密钥留空。
-4. 跳到授权页后输入测试 PIN 并确认，再点「继续返回 Gemini」。
-5. 关联后让 Gemini 调用 `ping`，应返回 `pong`。
-
-测试入口只能 `ping`，不能读写本机文件。要让 Gemini 真正操作项目，需要另行改造，属于放宽权限的变更。
+Gemini 网页的工具确认弹窗有时显示不稳定。被 Gemini 判定为高风险的指令会强制弹窗。检查 Gemini 工具权限和浏览器当前站点的弹窗设置，核对执行记录后再重试。本机权限档位无法替代 Gemini 确认。
 
 ### 不方便配置连接器的客户端
 
