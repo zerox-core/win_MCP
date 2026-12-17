@@ -22,6 +22,19 @@ async function port(){
 }
 try {
   execFileSync("tar.exe",["-xf",file,"-C",base],{windowsHide:true});
+  for (const rel of ["assets/winmcp.ico","scripts/create-shortcut.ps1","skills/personal-mcp-onboarding/SKILL.md"]) {
+    assert.ok(fs.readFileSync(path.join(base,rel)).equals(fs.readFileSync(rel)),rel);
+  }
+  assert.ok(fs.existsSync(path.join(base,"Create-Shortcut.cmd")));
+  const desktop=fs.mkdtempSync(path.join(base,"test desktop-"));
+  const createShortcut=()=>execFileSync("powershell.exe",["-NoProfile","-ExecutionPolicy","Bypass","-File",
+    path.join(base,"scripts/create-shortcut.ps1"),"-DesktopDir",desktop],{windowsHide:true});
+  createShortcut();
+  const link=path.join(desktop,`WinMCP ${version}.lnk`);
+  assert.ok(fs.statSync(link).size>0);
+  fs.writeFileSync(link,"existing shortcut");
+  createShortcut();
+  assert.equal(fs.readFileSync(link,"utf8"),"existing shortcut");
   for(const p of [".git",".env","logs","oauth-prod/data","oauth-prod/.env.oauth-as-prod","src","node_modules/typescript"]) assert(!fs.existsSync(path.join(base,p)),p);
   const bridgeFiles=["extension/manifest.json","extension/background.js","extension/control-session.mjs","extension/popup.html","extension/popup.js","server/bridge-server.mjs","bb.mjs","bridge.ps1","README.md"];
   const source=path.join(base,"browser-bridge");

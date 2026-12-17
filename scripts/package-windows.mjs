@@ -12,6 +12,8 @@ fs.mkdirSync(out,{recursive:true});
 const dest=fs.mkdtempSync(path.join(out,"stage-"));
 const copy=(src,rel=src)=>fs.cpSync(path.resolve(root,src),path.join(dest,rel),{recursive:true,dereference:true});
 for (const p of ["package.json","package-lock.json","README.md",".env.example","dist",
+  "assets/winmcp.ico","scripts/create-shortcut.ps1","skills/personal-mcp-onboarding/SKILL.md",
+  "docs/connection-guide.md","oauth-prod/README.md","SECURITY.md",
   "scripts/winmcp-daemon.mjs","scripts/portable.mjs","config/development-package-catalog.json",
   "config/local-clis.json","panel/public","oauth-prod/approve.mjs","oauth-prod/auth-server-prod.mjs",
   "oauth-prod/bridge-prod.mjs","oauth-prod/local-approval.mjs","oauth-prod/oauth-ui.mjs"]) copy(p);
@@ -52,6 +54,11 @@ else {
 execFileSync(process.execPath,[process.env.npm_execpath,"ci","--omit=dev","--ignore-scripts","--no-audit","--no-fund"],{cwd:dest,stdio:"inherit"});
 fs.writeFileSync(path.join(dest,"runtime.json"),JSON.stringify({format:1,platform:"win-x64",tag,bridgeVersion}));
 fs.writeFileSync(path.join(dest,"WinMCP.cmd"),'@echo off\r\ncd /d "%~dp0"\r\n"%~dp0node.exe" scripts\\portable.mjs "%~1"\r\nif errorlevel 1 pause\r\n');
+fs.writeFileSync(path.join(dest,"Create-Shortcut.cmd"),[
+  "@echo off",
+  'powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\\create-shortcut.ps1"',
+  "if errorlevel 1 pause", ""
+].join("\r\n"));
 const file="WinMCP-"+tag+"-win-x64.zip";
 const zip=path.join(out,file);
 execFileSync("tar.exe",["-a","-cf",zip,"-C",dest,"."],{windowsHide:true});

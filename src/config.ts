@@ -62,7 +62,7 @@ function envBoundedPositiveInt(name: string, defaultValue: number, maxValue: num
 export const SERVER_NAME = "win-mcp";
 
 /** Version advertised via MCP `initialize` and /health. Mirrors package.json. */
-export const SERVER_VERSION = "1.3.0";
+export const SERVER_VERSION = "1.3.1";
 
 // ---------------------------------------------------------------------------
 // Server

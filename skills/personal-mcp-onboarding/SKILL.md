@@ -40,7 +40,13 @@ Ask only these quick questions first (do not infer from project names or screens
    - **Cloudflare Named Tunnel** (recommended for public access with your own dedicated subdomain like `mcp.<your-domain>`)
    - **ngrok** (quick public access when you don't have a dedicated domain, or as fallback)
    - **Local desktop direct only (`127.0.0.1`, no domain/tunnel)** — **ONLY** for desktop MCP clients or local API bridge installed on this same PC. **Never** works for Gemini web, Feishu Aily, or Doubao mobile/cloud (even when opened in a browser on this PC, because their cloud servers call your MCP over the internet).
-3. **Optional dev target**: Do you also want prerequisite checks for **Android** or **Windows C++ native** builds? (Skip if Node-only or general use.)
+3. **Installation**: Ask whether they use the Windows x64 release ZIP, a source checkout, or an existing installation. Preserve existing settings and pairings.
+4. **Permissions**: Ask explicitly and wait for a choice before pairing, even when resuming directly at Step 5. Use the user's language. For example:
+
+   > 新装默认「全开放」，所有已配对和以后新增的客户端都能访问挂载盘、读取密钥并直接执行命令。你希望保留「全开放」，还是选「信任」（敏感文件需确认）、「标准」（限授权目录，命令和 Git 需审批）或「严格」（另禁止读取敏感文件）？已有安装也可以保留当前设置。
+
+   Do not treat silence as approval. `compact` changes tool visibility, not permissions. Record the choice for Step 4. Never reset an existing installation to the fresh default.
+5. **Optional dev target**: Do you also want prerequisite checks for **Android** or **Windows C++ native** builds? (Skip if Node-only or general use.)
 
 > **Anti-confusion rule**: If the user chooses **any cloud client** (Gemini web, Feishu Aily, or Doubao mobile/cloud), **immediately exclude the local-only option**—explain in one sentence that cloud services must reach your PC over public HTTPS even if you open them in a local browser, and only offer **Cloudflare vs ngrok**.
 
@@ -50,7 +56,7 @@ Wait for the user's answers before proceeding to Step 2.
 
 Inspect only prerequisites relevant to the user's Step 1 answers (prefer the repo's environment-inspection capability or read-only commands). Present a compact status table marking each item **ready**, **missing**, **misconfigured**, or **not checked**:
 
-- **Base**: Node.js, npm (and pnpm if Node target), Git, `node_modules` / `dist` build state.
+- **Release ZIP**: Verify the Windows x64 asset checksum and extraction, `WinMCP.cmd` and bundled `node.exe`. No Git, npm or separate Node installation is required. **Source checkout**: check Node.js 20+, npm, Git, `node_modules` and `dist`.
 - **Public transport (only if chosen)**: `cloudflared` binary (Cloudflare) or `ngrok` binary (ngrok).
 - **Android (only if chosen)**: Android Studio, `ANDROID_HOME` / `ANDROID_SDK_ROOT`, compatible JDK, platform-tools (`adb`), Gradle wrapper.
 - **Windows native (only if chosen)**: Visual Studio / Build Tools with "Desktop development with C++", MSVC, Windows SDK, CMake.
@@ -61,10 +67,10 @@ If anything is missing, give the official install method + one safe verification
 
 Guide the user to finish `.env` and gateway/DNS setup **before** starting the server so the Command Panel automatically shows their real domain on first open:
 
-1. **Base `.env`**: Run `setup-winmcp.bat` (or copy `.env.example` to `.env` manually) and set:
+1. **Base `.env`**: For source installs use `setup-winmcp.bat`. For the ZIP use its `data` folder (first launch creates the template if missing). For an existing installation use the existing data directory. Do not recreate configuration or start a second instance. For a fresh setup, guide the user to review these values locally:
    - `ALLOWED_DIRS`: only the user's own project root(s) (never a whole drive).
    - `OWNER_USER_ID`: e.g., `owner`.
-   - `MCP_TOOL_PROFILE=compact` (recommended default: exposes 21 entry tools including `discover_tools` + `invoke_tool`, cutting per-turn prompt/schema overhead by ~77% while preserving all 47 tools with full validation and approvals; `full` exposes all 47 directly).
+   - `MCP_TOOL_PROFILE=compact` exposes entry tools including `discover_tools` and `invoke_tool`. Use live discovery for the current tool list.
    - Never set `AUTH_MODE=none` on any internet-reachable deployment.
 2. **Gateway & DNS (based on Step 1)**:
    - **Local desktop direct only** (only when no cloud client was chosen in Step 1): Leave `PUBLIC_HOST` and `NGROK_DOMAIN` blank; the local desktop client will connect to `http://127.0.0.1:3000/mcp`.
@@ -79,27 +85,29 @@ Guide the user to finish `.env` and gateway/DNS setup **before** starting the se
      6. If using **Gemini web**, also create `oauth-prod/.env.oauth-as-prod` and `oauth-prod/.env.oauth-bridge-prod` per `oauth-prod/README.md`, and **set your own `AS_OWNER_PIN` (min 8 chars)** — clarify this PIN is chosen by the user at setup time, not a random one-time code.
    - **ngrok**: Add your personal ngrok authtoken locally and set `NGROK_DOMAIN` in `.env` (note free ngrok domains can change after restart).
 
-Confirm `.env` (and tunnel/DNS config if public) is saved before Step 4.
+Confirm configuration and any required DNS settings before Step 4. For a fresh ZIP with no `.env`, let the launcher initialize it in Step 4, then finish configuration in the panel before pairing. Do not ask the user to paste the file.
 
 ### Step 4/6 — Start Services & Verify Command Panel (`http://127.0.0.1:3101/`)
 
-1. If using a public tunnel, start it first (e.g. `.\scripts\start-cf-mcp.ps1` or `.\scripts\start-ngrok.ps1`).
-2. Start the local MCP stack (`start-winmcp.bat`, or `npm run build && npm start`).
+1. Check for an existing service or tunnel first. Reuse a running stack. Avoid duplicate connectors.
+2. For a ZIP start `WinMCP.cmd` or, after stopping an old instance, `WinMCP.cmd "<existing data directory>"`. If provided, `Create-Shortcut.cmd` creates the blue W desktop launcher. For source use the installed 启动 WinMCP shortcut. Do not run both.
 3. Open the loopback-only **WinMCP Command Panel** at `http://127.0.0.1:3101/` and verify:
    - **6-node topology**: `MCP 服务` / `OAuth 授权` / `OAuth 桥接` / `公网隧道` / `公网网关` (shows the real domain configured in Step 3) / `浏览器桥 (9334)` (optional, offline until Chrome extension connects).
    - **Live tool badge**: shows current exposed tool count and `compact` / `full` mode.
    - **Local health check**: `Invoke-RestMethod http://127.0.0.1:3000/health` returns `status: ok`.
 
-Wait until the panel and health check are green before Step 5.
+4. Ask the user to verify **系统设置 → 权限档位** at `http://127.0.0.1:3101/#cfg` and the authorized directories against Step 1. After a change restart the channel and verify the active preset. Wait for confirmation before pairing.
 
 ### Step 5/6 — Pair & Connect the Chosen Client
 
 Give **only** the section matching the user's Step 1 client (use placeholders only, never real secrets):
 
 - Prefer the panel's **接入引导** tab (`http://127.0.0.1:3101/`), which automatically fills their real gateway URL into ready-to-copy Chat prompts, Desktop JSON, or Gemini OAuth account entries.
+- If prompted, distinguish WinMCP approvals (review 系统设置 → 权限档位 in the local web panel) from browser site permissions (check pop-ups and redirects for the trusted site only). Never suggest broadening access just to remove prompts.
+- For Gemini web, explain in the user's language: **Gemini 的工具确认弹窗有时显示不稳定。被 Gemini 判定为高风险的指令会强制弹窗，即使本机是「全开放」。请检查 Gemini 网页的工具权限和待确认提示，先查执行记录再重试。** Do not promise that local settings override Gemini confirmations.
 - Verify connection:
-  1. Server auth check: `curl -H "Authorization: Bearer <clientKey>" https://<host>/health` — full diagnostics JSON means the key is valid; a 4-field liveness response means the key is wrong.
-  2. Client test: call `ping` and verify tool discovery (in `compact` mode, clients see 21 entry tools and can call `discover_tools` / `invoke_tool` for all 28 specialized tools).
+  1. A healthy `/health` endpoint only proves reachability. Never ask for a key in chat.
+  2. Ask the paired client to call `ping` through its configured endpoint (the public HTTPS endpoint for cloud clients), then verify tool discovery.
   3. Remind the user to disable any prior same-purpose MCP entry once the new one works (two active duplicate entries cause ambiguous tool routing).
 
 Wait for client verification before Step 6.
@@ -108,9 +116,9 @@ Wait for client verification before Step 6.
 
 Briefly ask if they want to enable any optional features (skip any they don't need):
 
-1. **Tool profile (`MCP_TOOL_PROFILE`)**: Switch between `compact` (default, ~77% smaller schema) and `full` (all 47 tools direct) anytime in the panel's `.env 配置` tab.
+1. **Tool profile (`MCP_TOOL_PROFILE`)**: Choose `compact` (default) or `full` in system settings. Check the live tool list after restarting.
 2. **Local CLI registration (`config/local-clis.json`)**: Register local CLIs (`codex`, `claude`, `agy`, etc.) to run long-running commands via `execute_command(background=true)` + `command_task` polling.
-3. **Browser Bridge (`browser_control`, port `9334`)**: If using the local Chrome bridge extension (kept locally under `browser-bridge/`, not tracked in Git), load it in Chrome so the panel's `浏览器桥 (9334)` card shows connected Chrome profile emails and screenshots return 5-minute signed `previewUrl` links.
+3. **Browser Bridge (`browser_control`, port `9334`)**: Follow `browser-bridge/README.md` to load the extension and check the panel's 浏览器桥 card. Keep local pairing files private.
 
 Finish with a compact verification summary and remind them of device independence and secret hygiene.
 
