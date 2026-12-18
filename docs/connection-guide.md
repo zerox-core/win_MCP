@@ -466,6 +466,11 @@ MCP: https://mcp.你的域名.com/mcp
 3. **endpoint 是 `/mcp` 吗？**
 4. **`PUBLIC_HOST` 配了吗？** 没配会拒绝外部 Host
 5. **隧道在线吗？** `cloudflared tunnel info win-mcp`
+6. **报精确的 `401 invalid_token`？** 说明请求打到了 **OAuth 桥接（`127.0.0.1:3020`）** 而不是直连主服务（`127.0.0.1:3000`）。`3020` 只认 OAuth 2.1 Access Token，不认静态 `clientKey`：
+   - 如果同时要用 Gemini 网页版（OAuth）和 Muse / Aily / 豆包（静态 `clientKey`），请在 Cloudflare Tunnel 另配一条专用子域名直接指向 `http://127.0.0.1:3000`；
+   - 如果不用 Gemini OAuth，直接把隧道转发目标改成 `http://127.0.0.1:3000`；
+   - 同时检查客户端安全存储里是否多粘贴了 `Bearer ` 前缀或首尾空格（部分客户端会自动加 `Bearer `）；
+   - 若先遇到 Cloudflare 403，通常是默认 Python 客户端缺少常规 `User-Agent`，在客户端请求头显式加上 `User-Agent` 即可。
 
 ## 桥接程序报 "cannot reach the MCP server"
 

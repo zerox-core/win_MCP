@@ -301,6 +301,11 @@ Gemini 网页版通过 `oauth-prod/` 下的独立授权服务（`127.0.0.1:3012`
 
 **多个 Google 账号**：每个账号在 Gemini 里建连接器都会拿到不同的回调地址，所以每个账号都要在面板里单独登记一条 `client_id` + `redirect_uri`。它们共用同一个 `/mcp` 地址、同一个 PIN、同一份 owner 权限——第二个账号看到的能力和第一个完全一样。手工维护时用 `AS_GEMINI_CLIENTS`（`client_id|redirect_uri` 逗号分隔）与 `BRIDGE_GEMINI_CLIENT_IDS`（client_id 逗号分隔）；旧的单值 `AS_GEMINI_CLIENT_ID` / `AS_GEMINI_REDIRECT_URI` / `BRIDGE_GEMINI_CLIENT_ID` 仍可用。
 
+> **注意：OAuth 桥接（`3020`）与直连主服务（`3000`）不可混用凭据。**  
+> 公网域名指向 `127.0.0.1:3020`（OAuth Bridge）后，该入口**只认 OAuth 2.1 签发的 Access Token，不认静态 `clientKey`**。如果在 Muse、飞书 Aily、豆包等客户端用静态 `clientKey` 去打这个地址，会直接返回 **`401 invalid_token`**（直连 `3000` 端口密钥错误时返回的是 `Unauthorized: invalid or missing Bearer token`）。  
+> - **同时用 Gemini（OAuth）+ Muse / Aily / 豆包（静态密钥）**：保留原域名指 `3020` 给 Gemini，另在 Cloudflare Tunnel 中增加一条专用子域名直接转发到 `http://127.0.0.1:3000` 供静态密钥客户端使用。  
+> - **只用 Muse / Aily / 豆包、不用 Gemini**：直接把隧道转发目标指向 `http://127.0.0.1:3000`。
+
 ## Android 与 Windows 本地开发环境
 
 项目内提供 [个人 MCP 接入教学 Skill](skills/personal-mcp-onboarding/SKILL.md)。它适合
@@ -431,6 +436,11 @@ Gemini 单独保存每个连接器的工具确认偏好。同步工具后，请�
 项目根目录。
 
 ## 常见问题
+
+### Muse / 自定义客户端报 `401 invalid_token`（或先遇 Cloudflare 403）
+
+- **`401 invalid_token`**：这个精确错误只来自 **OAuth 桥接（`127.0.0.1:3020`）**，说明你拿静态 `clientKey` 打到了给 Gemini 网页版准备的 OAuth 入口（直连 `3000` 密钥错误时会报 `Unauthorized: invalid or missing Bearer token`）。如需同时用 Gemini 和 Muse/Aily/豆包，请在 Cloudflare Tunnel 另配一条独立子域名直连 `http://127.0.0.1:3000`；若只连静态密钥客户端，把隧道转发目标改为 `http://127.0.0.1:3000`。另确认安全存储里没多粘贴 `Bearer ` 前缀或首尾空格。
+- **Cloudflare 403**：部分脚本/自定义客户端默认 Python `User-Agent` 会被 Cloudflare 拦截，显式设置常规 `User-Agent` 即可放行。
 
 ### Aily 显示 401 或没有工具
 
