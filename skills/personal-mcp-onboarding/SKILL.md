@@ -80,7 +80,8 @@ Guide the user to finish `.env` and gateway/DNS setup **before** starting the se
      3. `cloudflared tunnel route dns win-mcp mcp.<your-domain>`
      4. Configure `%USERPROFILE%\.cloudflared\config.yml`:
         - For **Gemini web (OAuth 2.1)**: route `/mcp` and `/.well-known/oauth-protected-resource` to `http://127.0.0.1:3020`, and `/authorize`, `/token`, `/revoke`, `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration` to `http://127.0.0.1:3012`. **Never expose `/introspect` publicly.**
-        - For **direct MCP clients only (Aily / Doubao / Desktop)**: route to `http://127.0.0.1:3000`.
+        - For **direct static-Bearer MCP clients only (Muse / Aily / Doubao / Desktop)**: route to `http://127.0.0.1:3000`.
+        - **Critical (Mixed OAuth + static-Bearer setup)**: `127.0.0.1:3020` (OAuth Bridge) **only** accepts OAuth 2.1 access tokens and rejects static `clientKey`s with **`401 invalid_token`** (whereas port `3000` returns `Unauthorized: invalid or missing Bearer token`). If the user connects **both** Gemini web (OAuth) **and** static-Bearer clients (such as Muse, Aily, or Doubao), configure a **separate subdomain** in Cloudflare Tunnel pointing directly to `http://127.0.0.1:3000` for static-Bearer clients instead of reusing the `3020` OAuth hostname.
      5. Set `PUBLIC_HOST=mcp.<your-domain>` (bare hostname, no `https://` or `/mcp`) in `.env`.
      6. If using **Gemini web**, also create `oauth-prod/.env.oauth-as-prod` and `oauth-prod/.env.oauth-bridge-prod` per `oauth-prod/README.md`, and **set your own `AS_OWNER_PIN` (min 8 chars)** — clarify this PIN is chosen by the user at setup time, not a random one-time code.
    - **ngrok**: Add your personal ngrok authtoken locally and set `NGROK_DOMAIN` in `.env` (note free ngrok domains can change after restart).
@@ -142,6 +143,15 @@ Each pairing creates a separate revocable `clientKey` (stored as SHA-256 hash on
 - In Gemini web's custom MCP dialog, enter `https://<your-public-hostname>/mcp` and the registered `client_id` (public PKCE client — leave client secret blank).
 - Approve in the WinMCP OAuth page using your own `AS_OWNER_PIN`.
 - For multiple Google accounts, register one `client_id` + `redirect_uri` pair per account in the panel (they share the same `/mcp` URL and `AS_OWNER_PIN`).
+
+### Muse（自定义连接器）与 `401 invalid_token` 排错
+
+- **Endpoint & Auth matching**:
+  - When connecting Muse via a custom static Bearer key (`clientKey`), point Muse to a tunnel hostname routed directly to **`http://127.0.0.1:3000`** (NOT the `127.0.0.1:3020` OAuth Bridge used by Gemini web).
+  - If Muse reports **`401 invalid_token`**, that exact error comes from `127.0.0.1:3020` (OAuth Bridge) rejecting a static `clientKey` (or malformed header such as a duplicated `Bearer ` prefix / whitespace). Direct port `3000` returns `Unauthorized: invalid or missing Bearer token` instead.
+  - To use **both** Gemini web (OAuth on `3020`) and Muse / Aily / Doubao (static `clientKey`), add a separate Cloudflare Tunnel subdomain routing directly to `http://127.0.0.1:3000`.
+- **Cloudflare 403**: If Muse's custom Python client hits a Cloudflare 403 before reaching WinMCP, set an explicit standard `User-Agent` header.
+- **Long downloads / commands**: Remind the client to pass `background: true` (omitting `timeout`) on `execute_command` for slow downloads or long tasks instead of foreground commands (which hit the default 30s `COMMAND_TIMEOUT_MS`).
 
 ### Aily
 
