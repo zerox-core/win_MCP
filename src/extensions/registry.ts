@@ -1,4 +1,5 @@
 import type { WinMcpExtension } from "./contract.js";
+import { transferPlan } from "./community/transferPlan.js";
 
 /**
  * Community & experimental extension registry.
@@ -9,4 +10,5 @@ import type { WinMcpExtension } from "./contract.js";
  * in centralized auth + concurrency controls, and routed to `discover_tools` in
  * compact profile so core WinMCP tools remain uncluttered.
  */
-export const COMMUNITY_EXTENSIONS: ReadonlyArray<WinMcpExtension> = [];
+export const COMMUNITY_EXTENSIONS: ReadonlyArray<WinMcpExtension> =
+  process.env.WINMCP_TRANSFER_PLAN === "1" ? [transferPlan] : [];
