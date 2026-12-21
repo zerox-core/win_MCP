@@ -375,29 +375,14 @@ test("integer configuration rejects malformed, zero, and out-of-range values", (
 
 test("structured event fields are recursively redacted", async () => {
   const logDir = await mkdtemp(path.join(os.tmpdir(), "win-mcp-log-"));
-  const environment = {
-    LOG_DIR: logDir,
-    LOG_LEVEL: "warn",
-    LOG_FORMAT: "json",
-    AUTH_MODE: "none",
-    AUTH_PIN: "",
-    MCP_AUTH_TOKEN: "configured-transport-secret",
-    APPROVAL_STATE_SECRET: "configured-approval-secret",
-    AUTH_MULTI_USER: "false",
-    AUTH_MAX_USERS: "8",
-  };
-  const previousEnvironment = Object.fromEntries(
-    Object.keys(environment).map((name) => [name, process.env[name]])
-  );
-  Object.assign(process.env, environment);
-  const originalWrite = process.stderr.write;
-  const output = [];
-  process.stderr.write = (chunk) => {
-    output.push(String(chunk));
-    return true;
-  };
-  try {
-    const { logger } = await import("../dist/security/logger.js");
+  const script = `
+    import assert from "node:assert/strict";
+    const output = [];
+    process.stderr.write = (chunk) => {
+      output.push(String(chunk));
+      return true;
+    };
+    const { logger } = await import("./dist/security/logger.js");
     const fields = {
       authorization: "Bearer raw-token",
       "proxy-authorization": "Basic proxy-secret",
@@ -423,12 +408,31 @@ test("structured event fields are recursively redacted", async () => {
     assert.equal(event["proxy-authorization"], "[REDACTED]");
     assert.equal(event["set-cookie"], "[REDACTED]");
     assert.doesNotMatch(output[0], /configured-transport-secret|configured-approval-secret/);
+  `;
+  try {
+    const result = spawnSync(
+      process.execPath,
+      ["--input-type=module", "--eval", script],
+      {
+        cwd: projectDir,
+        env: {
+          ...process.env,
+          LOG_DIR: logDir,
+          LOG_LEVEL: "warn",
+          LOG_FORMAT: "json",
+          AUTH_MODE: "none",
+          AUTH_PIN: "",
+          MCP_AUTH_TOKEN: "configured-transport-secret",
+          APPROVAL_STATE_SECRET: "configured-approval-secret",
+          AUTH_MULTI_USER: "false",
+          AUTH_MAX_USERS: "8",
+        },
+        encoding: "utf8",
+        timeout: 10_000,
+      }
+    );
+    assert.equal(result.status, 0, result.stderr || result.stdout);
   } finally {
-    process.stderr.write = originalWrite;
-    for (const [name, value] of Object.entries(previousEnvironment)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
     await rm(logDir, { recursive: true, force: true });
   }
 });
