@@ -159,9 +159,11 @@ const BASE_TOOL_NAMES = [
 // Managed-launch marker: only the isolation launcher (start-test-mcp.mjs) injects it.
 // restart_service registers and advertises only on managed instances.
 const MANAGED_LAUNCH = process.env["WINMCP_MANAGED_LAUNCH"] === "1";
-const TOOL_NAMES = MANAGED_LAUNCH
-  ? [...BASE_TOOL_NAMES, "restart_service"]
-  : BASE_TOOL_NAMES;
+const TOOL_NAMES = [
+  ...BASE_TOOL_NAMES,
+  ...(MANAGED_LAUNCH ? ["restart_service"] : []),
+  ...COMMUNITY_EXTENSIONS.flatMap(extension => extension.tools.map(tool => tool.name)),
+];
 
 const SERVER_INSTRUCTIONS =
   "Local Windows dev MCP. Prefer dedicated tools over execute_command (list_directory/read_file/search_content for files; apply_patch for targeted/multi-file edits; git_status/git_diff for Git; file_archive for recoverable deletes). " +

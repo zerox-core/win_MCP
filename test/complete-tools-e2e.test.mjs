@@ -10,8 +10,7 @@ import test from "node:test";
 import { seedPairedClient } from "./support/clientKey.mjs";
 
 const projectDir = path.resolve(import.meta.dirname, "..");
-// Imported rather than duplicated: the authoritative inventory is BASE_TOOL_NAMES.
-const { baseToolNames } = await import("./support/toolInventory.mjs");
+const { productionToolNames } = await import("./support/toolInventory.mjs");
 
 async function freePort() {
   const server = net.createServer();
@@ -154,7 +153,7 @@ test("complete development tools work over HTTP including input_required retries
       clientInfo: { name: "complete-e2e", version: "1.0.0" },
     });
     assert.equal(initialized.serverInfo.name, "win-mcp");
-    assert.deepEqual((await rpc("tools/list")).tools.map((tool) => tool.name).sort(), baseToolNames().sort());
+    assert.deepEqual((await rpc("tools/list")).tools.map((tool) => tool.name).sort(), productionToolNames().sort());
     assert.equal((await call("auth", { pin })).isError, undefined);
     assert.match((await call("ping", { message: "complete" })).content[0].text, /pong: complete/);
 
