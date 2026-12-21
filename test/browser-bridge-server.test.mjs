@@ -225,16 +225,28 @@ test("six simultaneous PNG reductions finish without replaying browser operation
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     for (let i = 0; i < 6; i++) {
-      const ws = new WebSocket("ws://127.0.0.1:" + port + "/?token=" + token);
+      const ws = await dialWs(port, token);
       peers.push(ws);
-      await once(ws, "open");
-      ws.onmessage = event => {
-        const msg = JSON.parse(event.data);
-        if (msg.type !== "command") return;
-        responses.push(() => ws.send(JSON.stringify({ type: "result", id: msg.id, ok: true, data: { base64, tabId: i + 1 } })));
-        if (responses.length === 6) responses.forEach(send => send());
-      };
-      ws.send(JSON.stringify({ type: "hello", profile: "fit-" + i, version: "0.2.2" }));
+      const send = value => ws.write(makeMaskedFrame(true, 1, Buffer.from(JSON.stringify(value))));
+      let pending = Buffer.alloc(0);
+      ws.on("data", chunk => {
+        pending = Buffer.concat([pending, chunk]);
+        while (pending.length >= 2) {
+          const marker = pending[1] & 127;
+          const offset = marker < 126 ? 2 : marker === 126 ? 4 : 10;
+          if (pending.length < offset) return;
+          const size = marker < 126 ? marker : pending.readUIntBE(offset === 4 ? 2 : 6, offset === 4 ? 2 : 4);
+          if (pending.length < offset + size) return;
+          const frame = pending.subarray(0, offset + size);
+          pending = pending.subarray(frame.length);
+          if ((frame[0] & 15) !== 1) continue;
+          const msg = JSON.parse(frame.subarray(offset).toString("utf8"));
+          if (msg.type !== "command") continue;
+          responses.push(() => send({ type: "result", id: msg.id, ok: true, data: { base64, tabId: i + 1 } }));
+          if (responses.length === 6) responses.forEach(reply => reply());
+        }
+      });
+      send({ type: "hello", profile: "fit-" + i, version: "0.2.2" });
     }
     const health = async () => (await (await fetch(url + "/profiles", { headers: { authorization: "Bearer " + token } })).json()).profiles;
     for (let i = 0; i < 100 && (await health()).length < 6; i++) await new Promise(resolve => setTimeout(resolve, 20));
@@ -251,7 +263,7 @@ test("six simultaneous PNG reductions finish without replaying browser operation
     }
     assert.ok((await health()).every(p => p.pending === 0));
   } finally {
-    for (const peer of peers) peer.close();
+    for (const peer of peers) peer.destroy();
     if (child.exitCode === null) { const exited = once(child, "exit"); child.kill(); await exited; }
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }
