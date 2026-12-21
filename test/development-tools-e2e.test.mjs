@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { startMcpFixture, buildFakeToolchainCatalog } from "./helpers/mcp-http-fixture.mjs";
-import { baseToolNames, productionToolCount } from "./support/toolInventory.mjs";
+import { productionToolNames, productionToolCount } from "./support/toolInventory.mjs";
 
 const NEW_TOOL_CALLS = [
   ["get_development_task", { taskId: "00000000-0000-4000-8000-000000000000" }],
@@ -56,7 +56,7 @@ test("development tools E2E: full tool inventory and owner isolation", async () 
       clientInfo: { name: "dev-e2e", version: "1.0.0" },
     });
     const listed = (await fixture.rpc("tools/list")).tools.map((t) => t.name);
-    assert.deepEqual([...listed].sort(), baseToolNames().sort());
+    assert.deepEqual([...listed].sort(), productionToolNames().sort());
     assert.equal(listed.length, productionToolCount());
 
     // Non-owner callers are rejected with OWNER_REQUIRED for every new tool.

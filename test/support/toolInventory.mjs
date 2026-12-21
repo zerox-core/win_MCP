@@ -12,6 +12,7 @@
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { COMMUNITY_EXTENSIONS } from "../../dist/extensions/registry.js";
 
 const projectDir = path.resolve(import.meta.dirname, "..", "..");
 
@@ -23,7 +24,15 @@ export function baseToolNames() {
   return [...match[1].matchAll(/"([a-z0-9_]+)"/g)].map((entry) => entry[1]);
 }
 
+export function extensionToolNames() {
+  return COMMUNITY_EXTENSIONS.flatMap(extension => extension.tools.map(tool => tool.name));
+}
+
+export function productionToolNames() {
+  return [...baseToolNames(), ...extensionToolNames()];
+}
+
 /** Number of tools a non-managed production instance advertises. */
 export function productionToolCount() {
-  return baseToolNames().length;
+  return productionToolNames().length;
 }

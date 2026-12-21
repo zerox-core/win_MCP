@@ -7,7 +7,9 @@ import path from "node:path";
 import test from "node:test";
 
 const projectDir = path.resolve(import.meta.dirname, "..");
+import { extensionToolNames } from "./support/toolInventory.mjs";
 const expected = [
+  ...extensionToolNames(),
   "browser_control", "command_task", "command_task_status", "ping", "read_file", "write_file", "edit_file", "create_directory",
   "list_directory", "move_file", "search_files", "get_file_info", "file_archive",
   "list_allowed_directories", "auth", "execute_command", "search_content",  "git_status", "git_diff", "git_workflow", "java_development", "compare_files", "apply_patch", "web_fetch", "transfer_capabilities", "manage_binary_artifact", "manage_text_transfer",

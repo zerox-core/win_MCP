@@ -188,8 +188,8 @@ test("all scripts referenced in docs actually exist", () => {
 // 9. README tool count matches the real inventory
 // ---------------------------------------------------------------------------
 test("README states the real tool count and documents resumable text transfer", async () => {
-  const { productionToolCount } = await import("./support/toolInventory.mjs");
-  const expected = productionToolCount();
+  const { baseToolNames } = await import("./support/toolInventory.mjs");
+  const expected = baseToolNames().length;
   assert.ok(
     new RegExp(`${expected}\\s*(个|tools?|工具)`, "i").test(README),
     `README should state ${expected} tools (the actual BASE_TOOL_NAMES length)`,
