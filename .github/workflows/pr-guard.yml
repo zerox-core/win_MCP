@@ -29,11 +29,14 @@ jobs:
             });
             const names = files.map((f) => f.filename);
 
+            const sensitivePattern = /^(src\/security\/|src\/tools\/|src\/extensions\/(contract|loader)\.ts$|test\/extension-contract\.test\.mjs$|oauth-prod\/|broker\/|scripts\/|\.github\/workflows\/|package\.json$|package-lock\.json$)/i;
+
             const labelRules = [
               { label: 'docs', color: '0e8a16', match: (n) => /^(README|CONTRIBUTING|SECURITY|HANDOFF)\.md$|^docs\/|^skills\//i.test(n) },
+              { label: 'extension', color: '0052cc', match: (n) => /^(src\/extensions\/community\/|src\/extensions\/registry\.ts$|test\/extensions\/)/i.test(n) },
               { label: 'panel', color: '1d76db', match: (n) => /^panel\//i.test(n) },
               { label: 'oauth', color: '5319e7', match: (n) => /^oauth-prod\//i.test(n) },
-              { label: 'security-review', color: 'd93f0b', match: (n) => /^(src\/security\/|src\/tools\/|oauth-prod\/|broker\/|scripts\/|\.github\/workflows\/|package\.json$|package-lock\.json$)/i.test(n) },
+              { label: 'security-review', color: 'd93f0b', match: (n) => sensitivePattern.test(n) },
               { label: 'ci', color: 'fbca04', match: (n) => /^\.github\//i.test(n) },
             ];
 
@@ -70,9 +73,7 @@ jobs:
               });
             }
 
-            const sensitiveFiles = names.filter((n) =>
-              /^(src\/security\/|src\/tools\/|oauth-prod\/|broker\/|scripts\/|\.github\/workflows\/|package\.json$|package-lock\.json$)/i.test(n)
-            );
+            const sensitiveFiles = names.filter((n) => sensitivePattern.test(n));
             if (sensitiveFiles.length === 0) return;
 
             const marker = '<!-- winmcp-pr-guard -->';

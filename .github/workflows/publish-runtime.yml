@@ -25,9 +25,37 @@ jobs:
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           sha=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
-          run=$(gh run list --branch main --event push --workflow windows-development.yml --commit "$sha" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
-          [[ "$run" =~ ^[0-9]+$ ]]
+
+          run=""
+          for attempt in $(seq 1 30); do
+            run=$(gh run list --branch main --event push --workflow windows-development.yml --commit "$sha" --status success --limit 1 --json databaseId --jq '.[0].databaseId // ""')
+            if [[ "$run" =~ ^[0-9]+$ ]]; then
+              break
+            fi
+
+            active=$(gh run list --branch main --event push --workflow windows-development.yml --commit "$sha" --limit 1 --json status,conclusion --jq '.[0] | "\(.status // ""):\(.conclusion // "")"')
+            case "$active" in
+              queued:*|in_progress:*|waiting:*|pending:*|requested:*)
+                echo "Waiting for Windows Development CI on main commit $sha (attempt $attempt/30, state=$active)..."
+                sleep 20
+                ;;
+              completed:failure|completed:cancelled|completed:timed_out)
+                echo "Windows Development CI on main commit $sha finished with $active; aborting release attachment." >&2
+                exit 1
+                ;;
+              *)
+                echo "No Windows Development CI run found yet for main commit $sha (attempt $attempt/30)..."
+                sleep 10
+                ;;
+            esac
+          done
+
+          if ! [[ "$run" =~ ^[0-9]+$ ]]; then
+            echo "Timed out waiting for a green Windows Development CI push run on main commit $sha." >&2
+            exit 1
+          fi
+
           gh run download "$run" --name winmcp-win-x64
           file="WinMCP-$TAG-win-x64.zip"
           sha256sum -c "$file.sha256"
-          gh release upload "$TAG" "$file" "$file.sha256"
+          gh release upload "$TAG" "$file" "$file.sha256" --clobber
