@@ -116,6 +116,7 @@ async function connect() {
       JSON.stringify({
         type: "hello",
         version: chrome.runtime.getManifest().version,
+        captureProtocol: 1,
         ...await control.status(),
         profile: identity.profile,
         instanceId: identity.instanceId,
@@ -299,6 +300,48 @@ async function evaluate(tabId, expression, awaitPromise = false) {
 // ---------------------------------------------------------------------------
 // Operations
 // ---------------------------------------------------------------------------
+
+// The clip MUST be the entire visible rectangle in page coordinates. Only its
+// scale changes. For zoom, overlays, uncertain metrics or viewport movement,
+// ask Chrome for the unmodified viewport and let the bridge fit that PNG.
+async function readViewport(id) {
+  const { cssVisualViewport: v } = await sendCommand(id, "Page.getLayoutMetrics", {});
+  if (!v || v.scale !== 1 || (v.zoom ?? 1) !== 1 || v.offsetX || v.offsetY) return null;
+  const { result } = await sendCommand(id, "Runtime.evaluate", {
+    expression: "[window.innerWidth,window.innerHeight,window.devicePixelRatio]",
+    returnByValue: true, throwOnSideEffect: true, timeout: 1000,
+  });
+  const [w, h, dpr] = result?.value ?? [];
+  if (![w, h, dpr, v.pageX, v.pageY].every(Number.isFinite) ||
+      w !== v.clientWidth || h !== v.clientHeight || w < 1 || h < 1 ||
+      v.pageX < 0 || v.pageY < 0 || dpr <= 0 || dpr > 16) return null;
+  return { x: v.pageX, y: v.pageY, width: w, height: h, dpr };
+}
+
+async function viewportPng(id, tab, resolution) {
+  const capture = params => sendCommand(id, "Page.captureScreenshot", { format: "png", ...params });
+  let v = await readViewport(id).catch(() => null);
+  const scale = v && resolution !== "original"
+    ? Math.min(1, 1920 / (v.width * v.dpr), 1080 / (v.height * v.dpr)) : 1;
+  let shot;
+  // Fractional output edges can blend with pixels outside the viewport.
+  // In that case resize the native raster, including its last row/column.
+  const integral = n => Math.abs(n - Math.round(n)) < 1e-6;
+  if (v && scale < 1 && integral(v.width * v.dpr * scale) && integral(v.height * v.dpr * scale)) {
+    const { x, y, width, height } = v;
+    shot = await capture({ fromSurface: true, captureBeyondViewport: false,
+      clip: { x, y, width, height, scale } });
+    const after = await readViewport(id).catch(() => null);
+    if (JSON.stringify(v) !== JSON.stringify(after)) {
+      shot = undefined;
+      v = null;
+    }
+  }
+  const native = !shot;
+  if (native) shot = await capture({});
+  return { base64: shot.data, tabId: id, url: tab.url,
+    ...(v ? { viewportWidth: v.width, viewportHeight: v.height } : {}) };
+}
 
 const DEFAULT_GROUP_TITLE = "WinMCP";
 const DEFAULT_GROUP_COLOR = "cyan";
@@ -567,12 +610,25 @@ const operations = {
     return withTab(tabId, (id) => evaluate(id, expression, Boolean(awaitPromise)));
   },
 
-  /** PNG screenshot of the visible viewport, base64. */
-  async screenshot({ tabId } = {}) {
-    return withTab(tabId, async (id, tab) => {
-      const shot = await sendCommand(id, "Page.captureScreenshot", { format: "png" });
-      return { base64: shot.data, tabId: id, url: tab.url };
+  // A compositor hint only. Never activate, refresh, save or return the pixels.
+  async wake({ tabId } = {}) {
+    if (!Number.isSafeInteger(tabId) || tabId <= 0) throw new Error("wake requires an explicit tabId");
+    return withTab(tabId, async id => {
+      // CDP clip sizes are CSS pixels. Compensate for high-DPI displays.
+      const dpr = await sendCommand(id, "Runtime.evaluate", {
+        expression: "window.devicePixelRatio", returnByValue: true, throwOnSideEffect: true, timeout: 500,
+      }).then(r => r.result?.value).catch(() => null);
+      const scale = Number.isFinite(dpr) && dpr >= 1 && dpr <= 16 ? 1 / dpr : 1;
+      const shot = await sendCommand(id, "Page.captureScreenshot", {
+        format: "jpeg", quality: 1, clip: { x: 0, y: 0, width: 1, height: 1, scale },
+      });
+      if (!shot?.data) throw new Error("Empty wake capture");
+      return { ok: true, tabId: id, captured: true, discarded: true, base64Chars: shot.data.length };
     });
+  },
+
+  async screenshot({ tabId, resolution } = {}) {
+    return withTab(tabId, (id, tab) => viewportPng(id, tab, resolution));
   },
 
   async detach() {

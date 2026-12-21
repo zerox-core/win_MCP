@@ -30,6 +30,7 @@
  */
 
 import http from "node:http";
+import { Worker } from "node:worker_threads";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -246,7 +247,8 @@ function describeClients() {
     title: c.title,
     tabId: c.tabId,
     connectedAt: c.connectedAt,
-    pending: c.pending.size,
+    pending: c.pending.size + (c.resizing ?? 0),
+    captureProtocol: c.captureProtocol ?? 0,
   }));
 }
 
@@ -313,6 +315,71 @@ function json(res, status, body) {
   res.end(text);
 }
 
+function invalidCapture(reason) {
+  throw Object.assign(new Error(reason), { status: 400 });
+}
+
+function pngSize(base64) {
+  if (typeof base64 !== "string") throw new Error("No PNG returned");
+  const head = Buffer.from(base64.slice(0, 32), "base64");
+  if (head.length < 24 || head.toString("hex", 0, 8) !== "89504e470d0a1a0a" ||
+      head.toString("ascii", 12, 16) !== "IHDR") throw new Error("Invalid PNG header");
+  const width = head.readUInt32BE(16), height = head.readUInt32BE(20);
+  if (!width || !height) throw new Error("Invalid PNG dimensions");
+  return { width, height };
+}
+
+// A legacy, zoomed or changing viewport can return a native screenshot.
+// Decoding/resampling must not block the bridge heartbeat or other profiles.
+let resizing = 0;
+async function fitPng(client, data, width, height) {
+  if (width * height > 34_000_000 || width > 16384 || height > 16384)
+    throw new Error("Screenshot exceeds safe resize limits");
+  if (resizing >= 2) throw Object.assign(new Error("Screenshot resizer busy"), { status: 503 });
+  resizing++;
+  client.resizing = (client.resizing ?? 0) + 1;
+  try {
+    return await new Promise((resolve, reject) => {
+      const worker = new Worker(new URL("../../dist/tools/browserPngWorker.js", import.meta.url),
+        { workerData: { base64: data, width, height }, resourceLimits: { maxOldGenerationSizeMb: 160 } });
+      const timer = setTimeout(() => { void worker.terminate(); reject(new Error("Resize timed out")); }, 12000);
+      worker.once("message", image => { clearTimeout(timer); resolve(image); });
+      worker.once("error", err => { clearTimeout(timer); reject(err); });
+      worker.once("exit", () => { clearTimeout(timer); reject(new Error("Resize ended without an image")); });
+    });
+  } finally {
+    resizing--;
+    client.resizing--;
+  }
+}
+
+async function capture(client, op, args, timeout) {
+  const { tabId, resolution } = args;
+  if (op === "wake") {
+    if (!Number.isSafeInteger(tabId) || tabId <= 0 || Object.keys(args).some(k => k !== "tabId"))
+      invalidCapture("wake accepts only a positive tabId");
+    if (client.captureProtocol !== 1) {
+      throw Object.assign(new Error("Reload the extension to enable wake; no full screenshot was taken"), { status: 409 });
+    }
+    const r = await callExtension(client, "wake", { tabId }, timeout);
+    if (r?.tabId !== tabId || r.discarded !== true || r.captured !== true)
+      throw new Error("Wake capture was not confirmed");
+    return { ok: true, tabId, captured: true, discarded: true, mode: "wake", imageReturned: false };
+  }
+  if (resolution !== undefined && !["1080p", "original"].includes(resolution))
+    invalidCapture("resolution must be 1080p or original");
+  const data = await callExtension(client, "screenshot", args, timeout);
+  // Do not reinterpret opaque, non-PNG responses from legacy workers.
+  if (typeof data?.base64 !== "string" || !data.base64.startsWith("iVBORw0KGgo")) return data;
+  const original = pngSize(data?.base64);
+  const fallback = resolution !== "original" && (original.width > 1920 || original.height > 1080);
+  if (fallback) data.base64 = await fitPng(client, data.base64, original.width, original.height);
+  const { width, height } = pngSize(data.base64);
+  data.dimensions = { width, height, viewportWidth: data.viewportWidth, viewportHeight: data.viewportHeight,
+    mode: fallback ? "bridge-fit" : (resolution === "original" ? "original" : "fit") };
+  return data;
+}
+
 async function readBody(req) {
   const chunks = [];
   let total = 0;
@@ -330,7 +397,7 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === "/health") {
     return json(res, 200, { ok: true, service: "winmcp-browser-bridge", profiles: describeClients().map(
-      ({profile,version,attachedTabId,controlPaused,releaseAt}) => ({profile,version,attachedTabId,controlPaused,releaseAt})
+      ({profile,version,attachedTabId,controlPaused,releaseAt,captureProtocol}) => ({profile,version,attachedTabId,controlPaused,releaseAt,captureProtocol})
     ) });
   }
 
@@ -346,7 +413,9 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/exec" && req.method === "POST") {
       const body = await readBody(req);
       const client = pickClient(body.profile);
-      const data = await callExtension(client, body.op, body.args, body.timeoutMs);
+      const data = body.op === "wake" || body.op === "screenshot"
+        ? await capture(client, body.op, body.args ?? {}, body.timeoutMs)
+        : await callExtension(client, body.op, body.args, body.timeoutMs);
       return json(res, 200, { ok: true, profile: client.profile, data });
     }
 
@@ -496,6 +565,7 @@ function handleExtensionMessage(record, message) {
       ? message.profile.trim()
       : null;
     if (!rawProfile) return;
+    record.captureProtocol = message.captureProtocol === 1 ? 1 : 0;
     const instanceId = typeof message.instanceId === "string" && message.instanceId.trim()
       ? message.instanceId.trim()
       : null;

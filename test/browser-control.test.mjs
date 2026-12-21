@@ -68,6 +68,18 @@ test("browser_control talks to local browser-bridge HTTP endpoints and returns i
     assert.equal(shot.content[1].type, "image");
     assert.equal(shot.content[1].mimeType, "image/png");
     assert.equal(shot.content[1].data, TINY_PNG_B64);
+    assert.deepEqual(received.at(-1).args, { tabId: 42, resolution: "1080p" });
+    await executeBrowserControl({ action: "screenshot", tabId: 42, resolution: "original" }, fakeCtx, settings);
+    assert.equal(received.at(-1).args.resolution, "original");
+    const wake = await executeBrowserControl({ action: "wake", tabId: 42 }, fakeCtx, settings);
+    assert.equal(received.at(-1).op, "wake");
+    assert.deepEqual(received.at(-1).args, { tabId: 42 });
+    assert.equal(wake.content.some(c => c.type === "image"), false);
+    const count = received.length;
+    for (const args of [{}, { tabId: 0 }, { tabId: 42, savePath: "invalid" }, { tabId: 42, resolution: "original" }]) {
+      assert.equal((await executeBrowserControl({ action: "wake", ...args }, fakeCtx, settings)).isError, true);
+    }
+    assert.equal(received.length, count);
 
     // Invalid navigate URL rejected cleanly
     const badNav = await executeBrowserControl({ action: "navigate", url: "chrome://settings" }, fakeCtx, settings);
