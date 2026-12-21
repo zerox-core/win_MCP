@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "WinMCP Browser Bridge",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Lets the local WinMCP agent inspect and drive this Chrome profile over a loopback WebSocket, using the chrome.debugger API.",
   "minimum_chrome_version": "116",
   "permissions": [

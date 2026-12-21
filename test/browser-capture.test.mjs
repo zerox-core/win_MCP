@@ -10,8 +10,8 @@ import { createControlSession } from "../browser-bridge/extension/control-sessio
 const source = fs.readFileSync(new URL("../browser-bridge/extension/background.js", import.meta.url), "utf8")
   .replace('import { createControlSession } from "./control-session.mjs";', "");
 
-function fixture({ width = 1920, height = 1080, dpr = 2, zoom = 1, moving = false } = {}) {
-  const shots = [];
+function fixture({ width = 1920, height = 1080, dpr = 2, zoom = 1, moving = false, hidden = false, fail = "", slow = false } = {}) {
+  const shots = [], commands = [];
   const listener = { addListener() {} };
   const store = { async get() { return {}; }, async set() {} };
   const chrome = {
@@ -20,6 +20,14 @@ function fixture({ width = 1920, height = 1080, dpr = 2, zoom = 1, moving = fals
       onDetach: listener, async attach() {}, async detach() {},
       sendCommand({ tabId }, method, args, done) {
         assert.equal(tabId, 42);
+        commands.push(method);
+        if (method === fail && method !== "Page.captureScreenshot") throw new Error("test failure " + method);
+        if (method === "Page.startScreencast") {
+          assert.equal(args.maxWidth, 1);
+          assert.equal(args.maxHeight, 1);
+          return done({});
+        }
+        if (method === "Page.stopScreencast") return done({});
         if (method === "Page.getLayoutMetrics") return done({ cssVisualViewport: {
           scale: 1, zoom, pageX: 99, pageY: moving && shots.length ? 100 : 50, clientWidth: width, clientHeight: height,
         } });
@@ -28,10 +36,16 @@ function fixture({ width = 1920, height = 1080, dpr = 2, zoom = 1, moving = fals
         } });
         assert.equal(method, "Page.captureScreenshot");
         shots.push(JSON.parse(JSON.stringify(args)));
-        done({ data: "fixture" });
+        const finish = () => {
+          if (fail === method) chrome.runtime.lastError = { message: "test failure" };
+          done({ data: "fixture" });
+          delete chrome.runtime.lastError;
+        };
+        if (slow) setTimeout(finish, 160);
+        else finish();
       },
     },
-    tabs: { async get(id) { return { id, status: "complete" }; } },
+    tabs: { async get(id) { return { id, active: !hidden, status: "complete" }; } },
     action: { async setBadgeText() {}, async setBadgeBackgroundColor() {} },
     runtime: { id: "test", onInstalled: listener, onStartup: listener, onMessage: listener },
     alarms: { create() {}, onAlarm: listener },
@@ -39,7 +53,7 @@ function fixture({ width = 1920, height = 1080, dpr = 2, zoom = 1, moving = fals
   const ctx = vm.createContext({ chrome, crypto, createControlSession, WebSocket: { OPEN: 1 },
     setInterval() {}, setTimeout, clearTimeout });
   vm.runInContext(source + "\n;globalThis.api={execute,control};", ctx);
-  return { ...ctx.api, shots };
+  return { ...ctx.api, shots, commands };
 }
 
 test("wake requires a target, captures a tiny JPEG and discards it", async () => {
@@ -93,4 +107,25 @@ test("worker resizes all four corners of an odd-sized native image", async () =>
   assert.deepEqual(pixel(1919), [0, 255, 255, 255]);
   assert.deepEqual(pixel(1920 * 8), [255, 0, 0, 255]);
   assert.deepEqual(pixel(1920 * 9 - 1), [0, 255, 0, 255]);
+});
+
+test("hidden captures isolate compositor updates and release them even on error", async () => {
+  for (const op of ["wake", "screenshot"]) {
+    for (const fail of ["", "Page.captureScreenshot", "Page.startScreencast", "Page.stopScreencast"]) {
+      const { execute, control, commands } = fixture({ hidden: true, fail, slow: true });
+      try {
+        const task = execute(op, { tabId: 42 });
+        if (fail) await assert.rejects(task, /test failure/);
+        else await task;
+        assert.deepEqual(commands.filter(c => /Screencast|captureScreenshot/.test(c)),
+          fail === "Page.startScreencast" ? ["Page.captureScreenshot", "Page.startScreencast"] :
+            ["Page.captureScreenshot", "Page.startScreencast", "Page.stopScreencast"]);
+      } finally { await control.end(); }
+    }
+    const { execute, control, commands } = fixture({ hidden: true });
+    try {
+      await execute(op, { tabId: 42 });
+      assert.ok(!commands.some(c => c.includes("Screencast")));
+    } finally { await control.end(); }
+  }
 });

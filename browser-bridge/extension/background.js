@@ -261,14 +261,14 @@ const control = createControlSession(chrome, 45_000, state => {
 });
 
 function withTab(tabIdHint, work) {
-  return control.run(async acquire => {
+  return control.run(async (acquire, check) => {
     const tab = tabIdHint ? await chrome.tabs.get(tabIdHint).catch(() => null) : await activeTab();
     if (!tab) throw new Error("no active tab to control");
     if (tab.url && /^(chrome|edge|about|devtools):/i.test(tab.url)) {
       throw new Error("cannot control a browser-internal page; open a normal http(s) tab first");
     }
     await acquire(tab.id);
-    return work(tab.id, tab);
+    return work(tab.id, tab, check);
   });
 }
 
@@ -318,8 +318,42 @@ async function readViewport(id) {
   return { x: v.pageX, y: v.pageY, width: w, height: h, dpr };
 }
 
-async function viewportPng(id, tab, resolution) {
-  const capture = params => sendCommand(id, "Page.captureScreenshot", { format: "png", ...params });
+// Hidden tabs can stop producing frames while CDP waits for a screenshot.
+// Only nudge a pending capture. Starting before capture can miss the redraw.
+// No frame listener, acknowledgement, forwarding, tab activation or retry.
+async function captureFrame(id, tab, params, check) {
+  const shot = sendCommand(id, "Page.captureScreenshot", params);
+  if (tab.active !== false) return shot;
+  let delay, deadline;
+  const pending = Symbol();
+  try {
+    const first = await Promise.race([
+      shot, new Promise(resolve => { delay = setTimeout(() => resolve(pending), 100); }),
+    ]);
+    if (first !== pending) return first;
+    check();
+    await sendCommand(id, "Page.startScreencast", {
+      format: "jpeg", quality: 1, maxWidth: 1, maxHeight: 1, everyNthFrame: 100,
+    });
+    try {
+      return await Promise.race([
+        shot,
+        new Promise((_, reject) => {
+          deadline = setTimeout(() => reject(new Error("Background screenshot timed out")), 8000);
+        }),
+      ]);
+    } finally {
+      check();
+      await sendCommand(id, "Page.stopScreencast");
+    }
+  } finally {
+    clearTimeout(delay);
+    clearTimeout(deadline);
+  }
+}
+
+async function viewportPng(id, tab, resolution, check) {
+  const capture = params => captureFrame(id, tab, { format: "png", ...params }, check);
   let v = await readViewport(id).catch(() => null);
   const scale = v && resolution !== "original"
     ? Math.min(1, 1920 / (v.width * v.dpr), 1080 / (v.height * v.dpr)) : 1;
@@ -379,6 +413,7 @@ const operations = {
     const identity = await getProfileIdentity();
     return {
       connected,
+      extensionVersion: chrome.runtime.getManifest().version,
       profile: identity.profile,
       instanceId: identity.instanceId,
       email: identity.email,
@@ -613,22 +648,22 @@ const operations = {
   // A compositor hint only. Never activate, refresh, save or return the pixels.
   async wake({ tabId } = {}) {
     if (!Number.isSafeInteger(tabId) || tabId <= 0) throw new Error("wake requires an explicit tabId");
-    return withTab(tabId, async id => {
+    return withTab(tabId, async (id, tab, check) => {
       // CDP clip sizes are CSS pixels. Compensate for high-DPI displays.
       const dpr = await sendCommand(id, "Runtime.evaluate", {
         expression: "window.devicePixelRatio", returnByValue: true, throwOnSideEffect: true, timeout: 500,
       }).then(r => r.result?.value).catch(() => null);
       const scale = Number.isFinite(dpr) && dpr >= 1 && dpr <= 16 ? 1 / dpr : 1;
-      const shot = await sendCommand(id, "Page.captureScreenshot", {
+      const shot = await captureFrame(id, tab, {
         format: "jpeg", quality: 1, clip: { x: 0, y: 0, width: 1, height: 1, scale },
-      });
+      }, check);
       if (!shot?.data) throw new Error("Empty wake capture");
       return { ok: true, tabId: id, captured: true, discarded: true, base64Chars: shot.data.length };
     });
   },
 
   async screenshot({ tabId, resolution } = {}) {
-    return withTab(tabId, (id, tab) => viewportPng(id, tab, resolution));
+    return withTab(tabId, (id, tab, check) => viewportPng(id, tab, resolution, check));
   },
 
   async detach() {
