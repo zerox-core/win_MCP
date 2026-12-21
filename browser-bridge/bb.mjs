@@ -14,6 +14,8 @@
  *   node bb.mjs press Enter
  *   node bb.mjs eval "document.title"
  *   node bb.mjs screenshot --out shot.png
+ *   node bb.mjs screenshot --tab 42 --resolution original --out native.png
+ *   node bb.mjs wake --tab 42
  *   node bb.mjs detach
  *
  * Options shared by every command:
@@ -62,7 +64,7 @@ function parseArgs(argv) {
 
 const [command, ...rest] = process.argv.slice(2);
 if (!command) {
-  console.error("usage: node bb.mjs <status|profiles|snapshot|navigate|click|type|press|scroll|eval|screenshot|detach>");
+  console.error("usage: node bb.mjs <status|profiles|snapshot|navigate|click|type|press|scroll|eval|screenshot|wake|detach>");
   process.exit(2);
 }
 
@@ -156,8 +158,14 @@ try {
     case "eval":
       print(await exec("evaluate", { expression: positional[0], awaitPromise: Boolean(flags.await) }));
       break;
+    case "wake":
+      if (typeof flags.tab !== "string" || !/^[1-9]\d*$/.test(flags.tab) ||
+          flags.out !== undefined || flags.resolution !== undefined)
+        throw new Error("wake requires --tab <id> and takes no --out or --resolution");
+      print(await exec("wake", {}));
+      break;
     case "screenshot": {
-      const data = await exec("screenshot");
+      const data = await exec("screenshot", { resolution: flags.resolution ?? "1080p" });
       const out = flags.out || `screenshot-${Date.now()}.png`;
       fs.writeFileSync(out, Buffer.from(data.base64, "base64"));
       console.log(`saved ${out} (${Math.round(Buffer.from(data.base64, "base64").length / 1024)} KB)`);

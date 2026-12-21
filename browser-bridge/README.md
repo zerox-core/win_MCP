@@ -49,7 +49,7 @@ Invoke-RestMethod http://127.0.0.1:9334/exec -Method Post -Headers $h -ContentTy
 } | ConvertTo-Json -Compress)
 ```
 
-支持的 `op`：`status` `tabs` `activateTab` `navigate` `snapshot` `click` `type` `press` `scroll` `evaluate` `screenshot` `detach`
+支持的 `op`：`status` `tabs` `activateTab` `navigate` `snapshot` `click` `type` `press` `scroll` `evaluate` `screenshot` `wake` `detach`
 
 | op | 参数 | 说明 |
 |---|---|---|
@@ -58,8 +58,15 @@ Invoke-RestMethod http://127.0.0.1:9334/exec -Method Post -Headers $h -ContentTy
 | `type` | `index`/`selector`, `text`, `replace`, `submit` | 用 `Input.insertText`，走真实输入路径 |
 | `navigate` | `url` | 仅 http(s) |
 | `evaluate` | `expression`, `awaitPromise` | 在页面上下文执行 |
-| `screenshot` | — | 返回 base64 PNG |
+| `screenshot` | `resolution?` | 返回完整可见区域的 PNG。默认 `1080p` 等比缩至 1920×1080 以内，小图保持原尺寸。设为 `original` 保留原始像素 |
+| `wake` | `tabId` | 请求一个微小画面并丢弃，只返回执行状态。不会主动切换、刷新标签或生成预览 |
 | `detach` | 结束该浏览器配置当前的控制任务，立即释放调试连接 |
+
+### 截图范围与唤醒
+
+截图范围始终是标签页当前可见区域，不包括桌面、浏览器工具栏或滚动区域之外的内容。点击坐标仍用 CSS 像素。若结果含 `dimensions.viewportWidth` 和 `viewportHeight`，可分别按可见区域宽高与图片宽高的比例换算。旧扩展、缩放页面和非整数边界可能由桥服务在后台缩图，需要先执行 `npm run build`。后台最多同时缩放两张，每张原图不超过 3400 万像素，单边不超过 16384。
+
+在扩展管理页重新加载扩展后，查 `profiles` 确认目标的 `captureProtocol` 为 1。多配置时同时指定 `profile` 与 `tabId`。只在确有需要时调用一次 `wake`，随后检查实际页面状态。成功仅表示微型截图完成，无法保证页面恢复或网络连通。工具沿用原控制会话，完成后调用 `detach`。
 
 ### 任务期间的控制横幅
 

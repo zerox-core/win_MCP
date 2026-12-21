@@ -159,6 +159,7 @@ const BROWSER_ACTIONS = [
   "scroll",
   "evaluate",
   "screenshot",
+  "wake",
   "detach",
 ] as const;
 
@@ -201,6 +202,7 @@ export interface BrowserControlArgs {
   expression?: string;
   awaitPromise?: boolean;
   savePath?: string;
+  resolution?: "1080p" | "original";
 }
 
 export async function executeBrowserControl(
@@ -228,6 +230,10 @@ export async function executeBrowserControl(
     return toolError("INVALID_ARGUMENT", "evaluate requires expression.");
   }
 
+  if (args.action === "wake" && (!Number.isSafeInteger(args.tabId) || (args.tabId ?? 0) <= 0 ||
+      args.savePath !== undefined || args.resolution !== undefined)) {
+    return toolError("INVALID_ARGUMENT", "wake requires a positive tabId and takes no savePath or resolution.");
+  }
   let validatedSavePath: string | undefined;
   if (args.action === "screenshot" && args.savePath) {
     const guard = await resolvePathsGuardAndAuthorize(
@@ -334,8 +340,11 @@ export async function executeBrowserControl(
               awaitPromise: Boolean(args.awaitPromise),
             });
             break;
-          case "screenshot":
+          case "wake":
             opArgs = withTab({});
+            break;
+          case "screenshot":
+            opArgs = withTab({ resolution: args.resolution ?? "1080p" });
             break;
           case "detach":
             opArgs = withTab({});
@@ -349,7 +358,7 @@ export async function executeBrowserControl(
         );
 
         if (args.action === "screenshot" && data && typeof data === "object" && "base64" in data) {
-          const shot = data as { base64: string; url?: string; tabId?: number };
+          const shot = data as { base64: string; url?: string; tabId?: number; dimensions?: unknown };
           const bytes = Buffer.from(shot.base64, "base64");
           const preview = storePreviewMedia(bytes, "image/png");
           const previewUrl = buildPreviewUrl(preview.path);
@@ -360,6 +369,7 @@ export async function executeBrowserControl(
               ok: true,
               action: "screenshot",
               savedPath: validatedSavePath,
+              dimensions: shot.dimensions,
               previewUrl,
               previewExpiresInSec: preview.expiresInSec,
               bytes: bytes.length,
@@ -374,6 +384,7 @@ export async function executeBrowserControl(
                 text: JSON.stringify({
                   ok: true,
                   action: "screenshot",
+                  dimensions: shot.dimensions,
                   previewUrl,
                   previewExpiresInSec: preview.expiresInSec,
                   bytes: bytes.length,
@@ -407,6 +418,8 @@ export function registerBrowserControlTool(server: McpServer): void {
         "Call 'profiles'/'tabs' first, then pass tabId (and profile if multiple). " +
         "Control stays attached across steps. Call detach on the same profile when the task finishes or before handing control back. If the user cancels, stop. " +
         "navigate without tabId always opens a new background tab in the 'WinMCP' group (never overwrites the current tab); pass tabId to reuse a tab, or background=false to focus it. " +
+        "wake requires tabId: request one tiny compositor frame, no image, no proof of connectivity. " +
+        "screenshot fits the entire visible viewport within 1920x1080; resolution=original for native pixels. Click coordinates are viewport CSS pixels. " +
         "screenshot returns a 5-min previewUrl you can include as a clickable link in chat.",
       inputSchema: {
         action: z.enum(BROWSER_ACTIONS),
@@ -432,6 +445,7 @@ export function registerBrowserControlTool(server: McpServer): void {
         key: z.string().min(1).max(64).optional().describe("press: key name."),
         expression: z.string().max(32_768).optional().describe("evaluate: JS expression."),
         awaitPromise: z.boolean().optional().describe("evaluate: await Promise."),
+        resolution: z.enum(["1080p", "original"]).optional().describe("screenshot: fit within 1920x1080 without cropping or upscaling (default), or original."),
         savePath: z.string().max(4096).optional().describe("screenshot: optional PNG output path."),
       },
     },
