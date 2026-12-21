@@ -202,3 +202,69 @@ test("bridge-server filters unidentified unknown sockets and reassembles fragmen
     rmSync(root, { recursive:true, force:true });
   }
 });
+
+test("six simultaneous PNG reductions finish without replaying browser operations", async () => {
+  const { PNG } = await import("pngjs");
+  const base64 = PNG.sync.write(new PNG({ width: 2560, height: 1440, fill: true })).toString("base64");
+  const root = mkdtempSync(path.join(tmpdir(), "bridge-fit-"));
+  const token = crypto.randomBytes(32).toString("hex");
+  const listener = net.createServer().listen(0, "127.0.0.1");
+  await once(listener, "listening");
+  const port = listener.address().port;
+  await new Promise(resolve => listener.close(resolve));
+  const child = spawn(process.execPath, [SERVER_PATH], {
+    env: { ...process.env, WINMCP_DATA_ROOT: root, BRIDGE_PORT: String(port), BRIDGE_TOKEN: token, BRIDGE_SKIP_AUTO_CONFIG: "1" },
+    stdio: "ignore", windowsHide: true,
+  });
+  const url = "http://127.0.0.1:" + port;
+  const peers = [];
+  const responses = [];
+  try {
+    for (let i = 0; i < 100; i++) {
+      if (await fetch(url + "/health").then(r => r.ok).catch(() => false)) break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    for (let i = 0; i < 6; i++) {
+      const ws = await dialWs(port, token);
+      peers.push(ws);
+      const send = value => ws.write(makeMaskedFrame(true, 1, Buffer.from(JSON.stringify(value))));
+      let pending = Buffer.alloc(0);
+      ws.on("data", chunk => {
+        pending = Buffer.concat([pending, chunk]);
+        while (pending.length >= 2) {
+          const marker = pending[1] & 127;
+          const offset = marker < 126 ? 2 : marker === 126 ? 4 : 10;
+          if (pending.length < offset) return;
+          const size = marker < 126 ? marker : pending.readUIntBE(offset === 4 ? 2 : 6, offset === 4 ? 2 : 4);
+          if (pending.length < offset + size) return;
+          const frame = pending.subarray(0, offset + size);
+          pending = pending.subarray(frame.length);
+          if ((frame[0] & 15) !== 1) continue;
+          const msg = JSON.parse(frame.subarray(offset).toString("utf8"));
+          if (msg.type !== "command") continue;
+          responses.push(() => send({ type: "result", id: msg.id, ok: true, data: { base64, tabId: i + 1 } }));
+          if (responses.length === 6) responses.forEach(reply => reply());
+        }
+      });
+      send({ type: "hello", profile: "fit-" + i, version: "0.2.2" });
+    }
+    const health = async () => (await (await fetch(url + "/profiles", { headers: { authorization: "Bearer " + token } })).json()).profiles;
+    for (let i = 0; i < 100 && (await health()).length < 6; i++) await new Promise(resolve => setTimeout(resolve, 20));
+    const replies = await Promise.all(peers.map(async (_, i) => (await fetch(url + "/exec", {
+      method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      body: JSON.stringify({ profile: "fit-" + i, op: "screenshot", args: { tabId: i + 1 }, timeoutMs: 5000 }),
+    })).json()));
+    assert.equal(responses.length, 6);
+    for (const [i, r] of replies.entries()) {
+      assert.equal(r.ok, true, r.error);
+      assert.equal(r.data.tabId, i + 1);
+      assert.equal(r.data.dimensions.width, 1920);
+      assert.equal(r.data.dimensions.height, 1080);
+    }
+    assert.ok((await health()).every(p => p.pending === 0));
+  } finally {
+    for (const peer of peers) peer.destroy();
+    if (child.exitCode === null) { const exited = once(child, "exit"); child.kill(); await exited; }
+    rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

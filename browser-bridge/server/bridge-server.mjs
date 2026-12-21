@@ -331,14 +331,45 @@ function pngSize(base64) {
 
 // A legacy, zoomed or changing viewport can return a native screenshot.
 // Decoding/resampling must not block the bridge heartbeat or other profiles.
+// Only encoded PNGs wait here. Never queue or replay extension commands.
+const resizeWaiters = [];
+let queuedChars = 0;
 let resizing = 0;
+
+function acquireResize(chars) {
+  if (resizing < 2) {
+    resizing++;
+    return Promise.resolve();
+  }
+  const busy = () => Object.assign(new Error("Screenshot resizer busy"), { status: 503 });
+  if (resizeWaiters.length >= 4 || queuedChars + chars > 32 * 1024 * 1024) throw busy();
+  return new Promise((resolve, reject) => {
+    queuedChars += chars;
+    const grant = () => {
+      clearTimeout(timer);
+      queuedChars -= chars;
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      const index = resizeWaiters.indexOf(grant);
+      if (index < 0) return;
+      resizeWaiters.splice(index, 1);
+      queuedChars -= chars;
+      reject(busy());
+    }, 3000);
+    resizeWaiters.push(grant);
+  });
+}
+
 async function fitPng(client, data, width, height) {
   if (width * height > 34_000_000 || width > 16384 || height > 16384)
     throw new Error("Screenshot exceeds safe resize limits");
-  if (resizing >= 2) throw Object.assign(new Error("Screenshot resizer busy"), { status: 503 });
-  resizing++;
+  let acquired = false;
   client.resizing = (client.resizing ?? 0) + 1;
   try {
+    await acquireResize(data.length);
+    acquired = true;
+    if (clients.get(client.id) !== client) throw new Error("Browser disconnected before resize");
     return await new Promise((resolve, reject) => {
       const worker = new Worker(new URL("../../dist/tools/browserPngWorker.js", import.meta.url),
         { workerData: { base64: data, width, height }, resourceLimits: { maxOldGenerationSizeMb: 160 } });
@@ -348,7 +379,11 @@ async function fitPng(client, data, width, height) {
       worker.once("exit", () => { clearTimeout(timer); reject(new Error("Resize ended without an image")); });
     });
   } finally {
-    resizing--;
+    if (acquired) {
+      const next = resizeWaiters.shift();
+      if (next) next();
+      else resizing--;
+    }
     client.resizing--;
   }
 }
