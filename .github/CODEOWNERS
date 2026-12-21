@@ -1,9 +1,12 @@
-# Default code owner for all changes
+# Default code owner for all core and uncategorized changes
 * @zerox-core
 
-# Security-sensitive paths (always require manual owner review)
+# Security-sensitive & core contract paths (always require manual owner review)
 /src/security/ @zerox-core
 /src/tools/ @zerox-core
+/src/extensions/contract.ts @zerox-core
+/src/extensions/loader.ts @zerox-core
+/test/extension-contract.test.mjs @zerox-core
 /oauth-prod/ @zerox-core
 /broker/ @zerox-core
 /panel/ @zerox-core
@@ -11,3 +14,13 @@
 /.github/ @zerox-core
 /package.json @zerox-core
 /package-lock.json @zerox-core
+
+# Contributor-autonomous zones (CI-gated; cleared from default @zerox-core ownership
+# so trusted Write collaborators can merge once Windows Development CI is green,
+# provided the "Protect main" Ruleset uses required_approving_review_count=0
+# with require_code_owner_review=true)
+/src/extensions/community/
+/src/extensions/registry.ts
+/test/extensions/
+/browser-bridge/
+/docs/

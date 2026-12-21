@@ -125,6 +125,8 @@ import { registerTextTransferTool } from "./tools/textTransfer.js";
 import { createProfiledRegistrar, resolveToolProfileMode } from "./tools/toolProfile.js";
 import { getPreviewMedia } from "./tools/mediaPreview.js";
 import { formatLocalCliHint, loadLocalCliRegistry } from "./config/localClis.js";
+import { registerExtensions } from "./extensions/loader.js";
+import { COMMUNITY_EXTENSIONS } from "./extensions/registry.js";
 
 const BASE_TOOL_NAMES = [
   "ping", "read_file", "write_file", "edit_file", "create_directory",
@@ -393,6 +395,8 @@ registerStagingAndroidVerifyTool(registrar, {
       directoryGrantStore.hasAccess(userId, workspaceRoot),
   });
 
+
+  registerExtensions(registrar, COMMUNITY_EXTENSIONS);
 
   finalize();
   return server;
