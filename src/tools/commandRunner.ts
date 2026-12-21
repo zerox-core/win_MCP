@@ -47,9 +47,10 @@ export interface CommandTaskSummary {
 }
 
 export const DEFAULT_BG_TIMEOUT_MS = 0; // Unlimited unless a deadline is requested.
-export const DEFAULT_INITIAL_WAIT_MS = 15_000;
-export const DEFAULT_POLL_WAIT_MS = 20_000;
-export const MAX_POLL_WAIT_MS = 25_000;
+export const DEFAULT_INITIAL_WAIT_MS = 25_000;
+export const DEFAULT_POLL_WAIT_MS = 25_000;
+export const MAX_POLL_WAIT_MS = 35_000;
+export const STOP_WAIT_MS = 8_000;
 export const MAX_BG_OUTPUT_CHARS = 512 * 1024; // 512K chars per stream
 export const MAX_ACTIVE_BG_TASKS = 16;
 export const MAX_RETAINED_TERMINAL_TASKS = 50;

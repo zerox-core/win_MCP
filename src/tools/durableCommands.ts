@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  DEFAULT_INITIAL_WAIT_MS, DEFAULT_POLL_WAIT_MS, MAX_ACTIVE_BG_TASKS, MAX_POLL_WAIT_MS,
+  DEFAULT_INITIAL_WAIT_MS, DEFAULT_POLL_WAIT_MS, MAX_ACTIVE_BG_TASKS, MAX_POLL_WAIT_MS, STOP_WAIT_MS,
   sliceFromCursor, type CommandTaskSnapshot, type CommandTaskSummary, type StartCommandTaskOptions,
 } from "./commandRunner.js";
 import { emptyOutput, readState, save, STALE_AFTER, type CommandRecord, type Output } from "./commandJournal.js";
@@ -172,6 +172,6 @@ export class DurableCommandManager {
     if (!s) return null;
     if (s.status === "running") writeFileSync(join(this.root, q.taskId, "stop"), "", { mode: 0o600 });
     // Cover both worker pickup and the runner's own five-second termination wait.
-    return this.poll({ ...q, waitMs: MAX_POLL_WAIT_MS });
+    return this.poll({ ...q, waitMs: STOP_WAIT_MS });
   }
 }

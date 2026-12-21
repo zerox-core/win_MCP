@@ -162,9 +162,9 @@ const TOOL_NAMES = MANAGED_LAUNCH
   : BASE_TOOL_NAMES;
 
 const SERVER_INSTRUCTIONS =
-  "Local Windows dev MCP. Prefer dedicated tools over execute_command (list_directory/read_file/search_content for files; git_status/git_diff for Git; file_archive for recoverable deletes). " +
+  "Local Windows dev MCP. Prefer dedicated tools over execute_command (list_directory/read_file/search_content for files; apply_patch for targeted/multi-file edits; git_status/git_diff for Git; file_archive for recoverable deletes). " +
   "Do not bypass pending/denied approvals via shell. " +
-  "When the owner asks to run local CLIs/agents, use execute_command(background=true, initialWaitMs=15000) for long-running commands and poll with command_task_status(action='poll', taskId, waitMs=20000). " +
+  "For long-running commands or local CLIs/agents, use execute_command(background=true); if status is running, continue polling with command_task_status(action='poll') using the same taskId and latest stdoutCursor/stderrCursor (do not restart a running command; list tasks first if taskId is lost). " +
   "Use node_development for Node checks. For run_local_workflow (one registered recipe) or local_dev_server tasks, use read_development_task_logs. " +
   "Use browser_control (owner-only) for live Chrome control via port 9334. " +
   "On DIRECTORY_APPROVAL_REQUIRED: show directories and 4 choices, wait for owner choice, call auth.directoryApproval, then retry identical tool call. Never suggest editing ALLOWED_DIRS or restarting. " +

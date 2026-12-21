@@ -42,7 +42,8 @@ export const META_PATH = "/.well-known/oauth-protected-resource";
 export const MAX_INTROSPECTION_BYTES = 16 * 1024;
 export const MAX_BODY_BYTES = 16 * 1024 * 1024; // 16 MB (file contents travel through here)
 export const INTROSPECTION_TIMEOUT_MS = 3000;
-export const UPSTREAM_TIMEOUT_MS = 85_000; // <100s Cloudflare 524 origin timeout
+// Keep upstream requests bounded below external proxy and client deadlines, leaving room for response delivery.
+export const UPSTREAM_TIMEOUT_MS = 85_000;
 export const MAX_PENDING_INTROSPECTIONS = 32;
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "[::1]", "localhost"]);
