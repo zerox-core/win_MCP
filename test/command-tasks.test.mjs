@@ -6,7 +6,34 @@ process.env.AUTH_MODE = "pin";
 process.env.AUTH_PIN = "test-pin-12345678";
 process.env.APPROVAL_STATE_SECRET = "00112233445566778899aabbccddeeff";
 
-const { BackgroundCommandManager } = await import("../dist/tools/commandTasks.js");
+const {
+  BackgroundCommandManager,
+  COMMAND_PREVIEW_MAX_CHARS,
+  DEFAULT_INITIAL_WAIT_MS,
+  DEFAULT_POLL_WAIT_MS,
+  MAX_POLL_WAIT_MS,
+  STOP_WAIT_MS,
+  formatCommandPreview,
+} = await import("../dist/tools/commandTasks.js");
+
+test("background command wait constants and independent stop budget are aligned", () => {
+  assert.equal(DEFAULT_INITIAL_WAIT_MS, 25_000);
+  assert.equal(DEFAULT_POLL_WAIT_MS, 25_000);
+  assert.equal(MAX_POLL_WAIT_MS, 35_000);
+  assert.equal(STOP_WAIT_MS, 8_000);
+  assert.ok(STOP_WAIT_MS < MAX_POLL_WAIT_MS);
+});
+
+test("formatCommandPreview truncates long commands cleanly at MCP boundary without splitting Unicode", () => {
+  const shortCmd = "echo short-ok";
+  assert.deepEqual(formatCommandPreview(shortCmd), { command: shortCmd, commandTruncated: false });
+
+  const longCmd = "echo " + "中".repeat(COMMAND_PREVIEW_MAX_CHARS + 25);
+  const preview = formatCommandPreview(longCmd);
+  assert.equal(preview.commandTruncated, true);
+  assert.equal(Array.from(preview.command).length, COMMAND_PREVIEW_MAX_CHARS);
+  assert.ok(preview.command.endsWith("…"));
+});
 
 test("fast background command completes within initialWaitMs and returns output", async () => {
   const manager = new BackgroundCommandManager();

@@ -174,7 +174,7 @@ export async function executeCommand(
             ...snap,
             ...(snap.status === "running"
               ? {
-                  hint: "Command is still running. Call command_task_status(action='poll', taskId, stdoutCursor, stderrCursor, waitMs=20000) to wait for completion or incremental output.",
+                  hint: "Command is still running. Call command_task_status(action='poll', taskId, stdoutCursor, stderrCursor) to wait for completion or incremental output.",
                 }
               : {}),
           });
@@ -208,7 +208,7 @@ export function registerCommandTool(server: McpServer): void {
     "execute_command",
     {
       description: "Execute a local command inside an allowed working directory (including local CLIs such as codex, claude, agy, cargo, npm, or PowerShell when requested by the owner). " +
-        "For long-running commands (>15s), pass background=true (with optional initialWaitMs, default 15000) so it returns a taskId instead of timing out, then poll with command_task_status(action='poll', taskId, waitMs=20000). " +
+        `For long-running commands, pass background=true (optional initialWaitMs, default ${DEFAULT_INITIAL_WAIT_MS}) to get a taskId instead of timing out, then poll with command_task_status(action='poll', taskId, stdoutCursor, stderrCursor). ` +
         "With soft approvals, before a destructive or irreversible command, re-read the live targets, " +
         "show the exact command and working directory to the user, and wait for a fresh reply in chat. " +
         "Use file_archive for recoverable local deletion. " +
@@ -221,7 +221,7 @@ export function registerCommandTool(server: McpServer): void {
         timeout: z.number().int().positive().optional().describe("Milliseconds. Omit for unlimited background execution unless a panel limit applies. Polling does not extend deadlines."),
         confirmationToken: z.string().min(1).max(16_384).optional(),
         background: z.boolean().optional().describe("Run in background and return a taskId if it does not finish within initialWaitMs. Recommended for builds and CLI agents (codex, claude, agy, cargo)."),
-        initialWaitMs: z.number().int().min(0).max(MAX_POLL_WAIT_MS).optional().describe("When background=true, wait up to this many ms (default 15000, max 25000) for fast completion before returning taskId."),
+        initialWaitMs: z.number().int().min(0).max(MAX_POLL_WAIT_MS).optional().describe(`When background=true, wait up to this many ms (default ${DEFAULT_INITIAL_WAIT_MS}, max ${MAX_POLL_WAIT_MS}) for fast completion before returning taskId.`),
       },
     },
     async (args, ctx) => {
