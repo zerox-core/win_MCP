@@ -10,17 +10,23 @@ import { createControlSession } from "../browser-bridge/extension/control-sessio
 const source = fs.readFileSync(new URL("../browser-bridge/extension/background.js", import.meta.url), "utf8")
   .replace('import { createControlSession } from "./control-session.mjs";', "");
 
-function fixture({ width = 1920, height = 1080, dpr = 2, zoom = 1, moving = false, hidden = false, fail = "", slow = false } = {}) {
-  const shots = [], commands = [];
+function fixture({ width = 1920, height = 1080, dpr = 2, zoom = 1, moving = false, hidden = false, fail = "", slow = false, stall = "", minimized = false } = {}) {
+  const shots = [], commands = [], expressions = [];
   const listener = { addListener() {} };
   const store = { async get() { return {}; }, async set() {} };
   const chrome = {
     storage: { session: store, local: store },
     debugger: {
-      onDetach: listener, async attach() {}, async detach() {},
+      onDetach: listener, async detach() {},
+      async attach() {
+        if (stall === "attach") { stall = ""; await new Promise(() => {}); }
+      },
       sendCommand({ tabId }, method, args, done) {
         assert.equal(tabId, 42);
         commands.push(method);
+        if (method === "Runtime.evaluate") expressions.push(args.expression);
+        if (method === "Runtime.evaluate" && args.expression === "document.hidden") return done({ result: { value: minimized } });
+        if (stall === method) { stall = ""; return; }
         if (method === fail && method !== "Page.captureScreenshot") throw new Error("test failure " + method);
         if (method === "Page.startScreencast") {
           assert.equal(args.maxWidth, 1);
@@ -51,10 +57,44 @@ function fixture({ width = 1920, height = 1080, dpr = 2, zoom = 1, moving = fals
     alarms: { create() {}, onAlarm: listener },
   };
   const ctx = vm.createContext({ chrome, crypto, createControlSession, WebSocket: { OPEN: 1 },
-    setInterval() {}, setTimeout, clearTimeout });
+    setInterval() {}, setTimeout: (fn, ms) => setTimeout(fn, ms >= 8000 ? 500 : ms), clearTimeout });
   vm.runInContext(source + "\n;globalThis.api={execute,control};", ctx);
-  return { ...ctx.api, shots, commands };
+  return { ...ctx.api, shots, commands, expressions };
 }
+
+test("a slow capture on a visible tab needs no screencast", async () => {
+  const { execute, control, commands } = fixture({ slow: true });
+  try {
+    await execute("screenshot", { tabId: 42 });
+    assert.equal(commands.filter(c => c === "Page.captureScreenshot").length, 1);
+    assert.ok(!commands.some(c => c.includes("Screencast")));
+  } finally { await control.end(); }
+});
+
+test("an active tab in a minimized window can need a compositor update", async () => {
+  const { execute, control, commands } = fixture({ slow: true, minimized: true });
+  try {
+    await execute("wake", { tabId: 42 });
+    assert.deepEqual(commands.slice(-4), ["Page.captureScreenshot", "Runtime.evaluate", "Page.startScreencast", "Page.stopScreencast"]);
+  } finally { await control.end(); }
+});
+
+test("a hung capture or evaluation drops stale work and releases the session", { timeout: 6000 }, async () => {
+  for (const stall of ["attach", "Page.captureScreenshot", "Page.startScreencast", "Page.stopScreencast", "Runtime.evaluate"]) {
+    const { execute, control, expressions } = fixture({ slow: true, minimized: true, stall });
+    try {
+      const op = stall === "Runtime.evaluate" ? "evaluate" : "wake";
+      const first = execute(op, { tabId: 42, expression: "void 0" });
+      const queued = execute("evaluate", { tabId: 42, expression: "mustNotRun()" });
+      const results = await Promise.allSettled([first, queued]);
+      assert.match(results[0].reason.message, /timed out/);
+      assert.match(results[1].reason.message, /ended|expired/);
+      assert.ok(!expressions.includes("mustNotRun()"));
+      assert.equal((await control.status()).attachedTabId, null);
+      assert.deepEqual(await execute("evaluate", { tabId: 42, expression: "readOnly()" }), [1920, 1080, 2]);
+    } finally { await control.end(); }
+  }
+});
 
 test("wake requires a target, captures a tiny JPEG and discards it", async () => {
   const { execute, control, shots } = fixture();

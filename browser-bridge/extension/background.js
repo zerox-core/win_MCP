@@ -260,15 +260,43 @@ const control = createControlSession(chrome, 45_000, state => {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({type: "control", ...state}));
 });
 
-function withTab(tabIdHint, work) {
-  return control.run(async (acquire, check) => {
+function withTab(tabIdHint, work, budgetMs = 0) {
+  const deadline = Date.now() + budgetMs;
+  async function dispatch(acquire, check) {
     const tab = tabIdHint ? await chrome.tabs.get(tabIdHint).catch(() => null) : await activeTab();
     if (!tab) throw new Error("no active tab to control");
     if (tab.url && /^(chrome|edge|about|devtools):/i.test(tab.url)) {
       throw new Error("cannot control a browser-internal page; open a normal http(s) tab first");
     }
+    if (budgetMs && Date.now() >= deadline) throw new Error("Browser command expired in queue");
     await acquire(tab.id);
+    check();
+    if (budgetMs && Date.now() >= deadline) throw new Error("Browser command expired before dispatch");
     return work(tab.id, tab, check);
+  }
+  return control.run(async (acquire, check) => {
+    if (!budgetMs) return dispatch(acquire, check);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error("Browser command expired before dispatch");
+    // A CDP callback may never arrive. Invalidate this session's queued work
+    // synchronously before allowing another task to acquire the debugger.
+    let timer;
+    try {
+      return await Promise.race([
+        dispatch(acquire, check),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            try {
+              check();
+              void control.end();
+              reject(new Error("Browser command timed out; execution status unknown"));
+            } catch (error) { reject(error); }
+          }, remaining);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   });
 }
 
@@ -322,9 +350,10 @@ async function readViewport(id) {
 // Only nudge a pending capture. Starting before capture can miss the redraw.
 // No frame listener, acknowledgement, forwarding, tab activation or retry.
 async function captureFrame(id, tab, params, check) {
+  check();
   const shot = sendCommand(id, "Page.captureScreenshot", params);
-  if (tab.active !== false) return shot;
-  let delay, deadline;
+  // An active tab can be hidden when its window is minimized or occluded.
+  let delay, visibilityTimer;
   const pending = Symbol();
   try {
     const first = await Promise.race([
@@ -332,23 +361,29 @@ async function captureFrame(id, tab, params, check) {
     ]);
     if (first !== pending) return first;
     check();
+    if (tab.active !== false) {
+      const visible = await Promise.race([
+        shot.then(() => true),
+        sendCommand(id, "Runtime.evaluate", {
+          expression: "document.hidden", returnByValue: true, throwOnSideEffect: true, timeout: 300,
+        }).then(r => r.result?.value === false, () => false),
+        new Promise(resolve => { visibilityTimer = setTimeout(() => resolve(false), 350); }),
+      ]);
+      if (visible) return shot;
+      check();
+    }
     await sendCommand(id, "Page.startScreencast", {
       format: "jpeg", quality: 1, maxWidth: 1, maxHeight: 1, everyNthFrame: 100,
     });
     try {
-      return await Promise.race([
-        shot,
-        new Promise((_, reject) => {
-          deadline = setTimeout(() => reject(new Error("Background screenshot timed out")), 8000);
-        }),
-      ]);
+      return await shot;
     } finally {
       check();
       await sendCommand(id, "Page.stopScreencast");
     }
   } finally {
     clearTimeout(delay);
-    clearTimeout(deadline);
+    clearTimeout(visibilityTimer);
   }
 }
 
@@ -365,6 +400,7 @@ async function viewportPng(id, tab, resolution, check) {
     const { x, y, width, height } = v;
     shot = await capture({ fromSurface: true, captureBeyondViewport: false,
       clip: { x, y, width, height, scale } });
+    check();
     const after = await readViewport(id).catch(() => null);
     if (JSON.stringify(v) !== JSON.stringify(after)) {
       shot = undefined;
@@ -642,7 +678,7 @@ const operations = {
 
   async evaluate({ expression, awaitPromise = false, tabId } = {}) {
     if (typeof expression !== "string" || !expression.trim()) throw new Error("evaluate requires an expression");
-    return withTab(tabId, (id) => evaluate(id, expression, Boolean(awaitPromise)));
+    return withTab(tabId, (id) => evaluate(id, expression, Boolean(awaitPromise)), awaitPromise ? 29000 : 12000);
   },
 
   // A compositor hint only. Never activate, refresh, save or return the pixels.
@@ -659,11 +695,11 @@ const operations = {
       }, check);
       if (!shot?.data) throw new Error("Empty wake capture");
       return { ok: true, tabId: id, captured: true, discarded: true, base64Chars: shot.data.length };
-    });
+    }, 9000);
   },
 
   async screenshot({ tabId, resolution } = {}) {
-    return withTab(tabId, (id, tab, check) => viewportPng(id, tab, resolution, check));
+    return withTab(tabId, (id, tab, check) => viewportPng(id, tab, resolution, check), 12000);
   },
 
   async detach() {
